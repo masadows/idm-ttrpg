@@ -6,6 +6,7 @@
 DATA ?=
 Q ?=
 ARGS ?=
+GOLDEN ?= eval/golden_rpg.jsonl
 
 help: ## lista komend
 	@grep -E '^[a-z_-]+:.*## ' $(MAKEFILE_LIST) | awk -F':.*## ' '{printf "  make %-12s %s\n", $$1,$$2}'
@@ -50,11 +51,11 @@ agent: ## agent z tool callingiem (interaktywnie albo Q="...")
 eval: ## recall@k i MRR na złotym zbiorze (ARGS=--generate ocenia też odpowiedzi)
 	uv run rag eval $(ARGS)
 
-eval-rpg: ## porównuje chunking strukturalny (rpg_structure) i fixed (rpg_fixed) na eval/golden_rpg.jsonl
-	uv run rag eval --golden eval/golden_rpg.jsonl --collection rpg_structure $(ARGS)
-	uv run rag eval --golden eval/golden_rpg.jsonl --collection rpg_fixed $(ARGS)
-	uv run rag eval --golden eval/golden_rpg.jsonl --collection rpg_structure --level section $(ARGS)
-	uv run rag eval --golden eval/golden_rpg.jsonl --collection rpg_fixed --level section $(ARGS)
+eval-rpg: ## porównuje chunking strukturalny (rpg_structure) i fixed (rpg_fixed) na $(GOLDEN) ARGS="--generate --hybrid"
+	uv run rag eval --golden $(GOLDEN) --collection rpg_structure $(ARGS)
+	uv run rag eval --golden $(GOLDEN) --collection rpg_fixed $(ARGS)
+	uv run rag eval --golden $(GOLDEN) --collection rpg_structure --level section $(ARGS)
+	uv run rag eval --golden $(GOLDEN) --collection rpg_fixed --level section $(ARGS)
 
 reset-cache: ## wykryj tryb structured output od nowa (np. po aktualizacji Ollamy)
 	uv run rag reset-cache

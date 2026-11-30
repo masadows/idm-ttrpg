@@ -128,6 +128,8 @@ make ingest-rpg  # indeksuje 4 podręczniki z data/raw w kolekcjach rpg_structur
 make ask Q="Jaki zasięg i obrażenia ma czar Fireball w D&D 5e?" ARGS='--filter "system=D&D 5e"'
 make agent Q="Porównaj jak działa pancerz w D&D 5e oraz w systemie Mythras."
 make eval-rpg    # porównuje rpg_structure i rpg_fixed na eval/golden_rpg.jsonl (source + section)
+make eval-rpg ARGS=--generate  # + ocena wygenerowanych odpowiedzi, odmów i cytowań
+make eval-rpg ARGS="--generate --hybrid"  # + ocena z użyciem hybrydowego retrievalu
 ```
 
 Jeśli nie masz jeszcze pobranych PDF-ów w `data/raw/`, możesz przetestować pipeline na krótkich plikach przykładowych w `data/sample/`:
@@ -177,6 +179,9 @@ Wszystkie ustawienia są w `.env` (szablon: `.env.example`), wczytuje je `src/ra
 | `LLM_TEMPERATURE` | `0` | temperatura generacji (0 = powtarzalne odpowiedzi i eval) |
 | `EMBED_QUERY_INSTRUCTION` | instrukcja RPG dla qwen3-embedding | doklejana do zapytań (nie do dokumentów) |
 | `STRUCTURED_OUTPUT` | `auto` | `auto` / `native` / `tool` / `prompt` |
+| `RETRIEVAL_HYBRID` | `false` | hybrid search: dense + BM25, fuzja RRF (flaga `--hybrid` / `--no-hybrid`) |
+| `RETRIEVAL_RERANK`, `RETRIEVAL_REWRITE`, `RETRIEVAL_FILTER` | `false` | reranking, query rewriting, filtr po metadanych – TODO (flagi `--rerank`, `--rewrite`, `--filter`) |
+| `RERANK_CANDIDATES` | `20` | kandydaci z każdego wyszukiwania (prefetch w hybrid) i wejście rerankera |
 
 ## Structured output: trzy tryby
 
