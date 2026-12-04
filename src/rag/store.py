@@ -14,8 +14,8 @@ from qdrant_client import QdrantClient, models
 
 from rag.chunking import Chunk
 
-DENSE = "dense"  # nazwa wektora; TODO(hybrid): obok dodać wektor sparse "bm25"
-
+DENSE = "dense"  # wektor z modelu embeddingów (cosine similarity)
+BM25 = "bm25"  # wektor sparse (bag of words), wagi TF z FastEmbed, IDF liczy Qdrant
 
 _clients: dict[str, QdrantClient] = {}
 
@@ -41,7 +41,7 @@ def close_clients() -> None:
 
 
 def ensure_collection(client: QdrantClient, name: str, dim: int, recreate: bool = False) -> None:
-    """Tworzy kolekcję (odległość cosinusowa). Przy niezgodnym wymiarze rzuca czytelny błąd."""
+    """Tworzy kolekcję (odległość cosinusowa + BM25). Przy niezgodnym wymiarze rzuca czytelny błąd."""
     if recreate and client.collection_exists(name):
         client.delete_collection(name)
     if client.collection_exists(name):
@@ -52,12 +52,17 @@ def ensure_collection(client: QdrantClient, name: str, dim: int, recreate: bool 
                 f"Kolekcja {name!r} ma wektory o wymiarze {size}, a model embeddingów zwraca {dim}. "
                 "Zmieniono EMBED_MODEL? Uruchom ingest z --recreate."
             )
+        if not has_bm25(client, name):
+            raise RuntimeError(
+                f"Kolekcja {name!r} nie ma wektora sparse{BM25!r} (utworzona przed dodaniem hybrid search). "
+                "Uruchom ingest z --recreate."
+            )
         return
     client.create_collection(
         collection_name=name,
         vectors_config={DENSE: models.VectorParams(size=dim, distance=models.Distance.COSINE)},
-        # TODO(hybrid): sparse_vectors_config={"bm25": models.SparseVectorParams(
-        #     modifier=models.Modifier.IDF)}
+        # IDF (rzadkość tokenu w kolekcji) Qdrant liczy sam i aktualizuje przy każdym upsercie.
+        sparse_vectors_config={BM25: models.SparseVectorParams(modifier=models.Modifier.IDF)},
     )
     # Indeksy payloadu przyspieszają filtrowanie po metadanych (metadata filtering).
     # Tryb lokalny ich nie obsługuje (filtruje bez indeksu), więc tam je pomijamy.
@@ -67,21 +72,28 @@ def ensure_collection(client: QdrantClient, name: str, dim: int, recreate: bool 
         client.create_payload_index(name, field_name, models.PayloadSchemaType.KEYWORD)
 
 
+def has_bm25(client: QdrantClient, collection: str) -> bool:
+    """Czy kolekcja ma wektor sparse BM25 (hybrid search)."""
+    sparse = client.get_collection(collection).config.params.sparse_vectors or {}
+    return BM25 in sparse
+
+
 def upsert_chunks(
     client: QdrantClient,
     collection: str,
     chunks: list[Chunk],
     vectors: list[list[float]],
+    sparse_vectors: list[models.SparseVector],
     embed_model: str,
 ) -> None:
-    """Zapisuje chunki z wektorami; tekst i metadane lądują w payloadzie."""
+    """Zapisuje chunki z oboma wektorami (dense i sparse); tekst i metadane lądują w payloadzie."""
     points = [
         models.PointStruct(
             id=chunk.id,
-            vector={DENSE: vector},
+            vector={DENSE: vector, BM25: sparse},
             payload={"text": chunk.text, "embed_model": embed_model, **chunk.metadata},
         )
-        for chunk, vector in zip(chunks, vectors, strict=True)
+        for chunk, vector, sparse in zip(chunks, vectors, sparse_vectors, strict=True)
     ]
     for i in range(0, len(points), 256):
         client.upsert(collection_name=collection, points=points[i : i + 256])
@@ -95,8 +107,7 @@ def search(
     query_filter: models.Filter | None = None,
 ) -> list[models.ScoredPoint]:
     """Wyszukiwanie dense (najbliżsi sąsiedzi w przestrzeni embeddingów)."""
-    if not client.collection_exists(collection):
-        raise RuntimeError(f"Kolekcja {collection!r} nie istnieje. Uruchom najpierw: make ingest")
+    _require_collection(client, collection)
     response = client.query_points(
         collection_name=collection,
         query=vector,
@@ -106,3 +117,37 @@ def search(
         with_payload=True,
     )
     return response.points
+
+
+def search_hybrid(
+    client: QdrantClient,
+    collection: str,
+    dense: list[float],
+    sparse: models.SparseVector,
+    k: int,
+    candidates: int,
+    query_filter: models.Filter | None = None,
+) -> list[models.ScoredPoint]:
+    """Wyszukiwanie hybrydowe (dense + sparse) w Qdrant API: dwa wyszukiwania z fuzją RRF."""
+    _require_collection(client, collection)
+    if not has_bm25(client, collection):
+        raise RuntimeError(
+            f"Kolekcja {collection!r} nie ma wektora sparse BM25 (utworzona przed dodaniem hybrid search)."
+            " Uruchom ingest z --recreate."
+        )
+    response = client.query_points(
+        collection_name=collection,
+        prefetch=[
+            models.Prefetch(query=dense, using=DENSE, limit=candidates, filter=query_filter),
+            models.Prefetch(query=sparse, using=BM25, limit=candidates, filter=query_filter),
+        ],
+        query=models.FusionQuery(fusion=models.Fusion.RRF),
+        limit=k,
+        with_payload=True,
+    )
+    return response.points
+
+
+def _require_collection(client: QdrantClient, collection: str) -> None:
+    if not client.collection_exists(collection):
+        raise RuntimeError(f"Kolekcja {collection!r} nie istnieje. Uruchom najpierw: make ingest")

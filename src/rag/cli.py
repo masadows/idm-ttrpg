@@ -5,6 +5,7 @@ from __future__ import annotations
 import argparse
 import logging
 import sys
+from dataclasses import replace
 from pathlib import Path
 
 from rich.console import Console
@@ -13,9 +14,37 @@ from rich.markdown import Markdown
 from rich.markup import escape
 from rich.table import Table
 
-from rag.config import CHUNKING_STRATEGIES, get_settings
+from rag.config import CHUNKING_STRATEGIES, Settings, get_settings
 
 console = Console()
+
+RETRIEVAL_FLAGS = {
+    "hybrid": "hybrid search: dense + sparse (BM25), fuzja RRF (RETRIEVAL_HYBRID)",
+    "rerank": "reranking kandydatów cross-encoderem - TODO (RETRIEVAL_RERANK)",
+    "rewrite": "przepisywanie zapytania przez LLM - TODO (RETRIEVAL_REWRITE)",
+}
+# filter poza
+
+
+def add_retrieval_flags(parser: argparse.ArgumentParser) -> None:
+    for flag, help_text in RETRIEVAL_FLAGS.items():
+        parser.add_argument(
+            f"--{flag}",
+            dest="retrieval_" + flag.replace("-", "_"),
+            action=argparse.BooleanOptionalAction,
+            default=None,
+            help=help_text,
+        )
+
+
+def settings_from_args(args: argparse.Namespace) -> Settings:
+    """Buduje Settings z argumentów wiersza poleceń (nadpisanie .env)."""
+    overrides = {
+        name: value
+        for name, value in vars(args).items()
+        if name.startswith("retrieval_") and value is not None
+    }
+    return replace(get_settings(), **overrides)
 
 
 def cmd_ingest(args: argparse.Namespace) -> None:
@@ -31,17 +60,19 @@ def cmd_ingest(args: argparse.Namespace) -> None:
     console.print(
         f"✅ Zaindeksowano {stats['chunks']} chunków z {stats['files']} plików do "
         f"kolekcji [bold]{stats['collection']}[/] w {stats['total_s']}s "
-        f"(embedding: {stats['embed_s']}s)"
+        f"(embedding: {stats['embed_s']}s, BM25: {stats['bm25_s']}s)"
     )
 
 
 def cmd_ask(args: argparse.Namespace) -> None:
     from rag.config import parse_filters
     from rag.generate import answer_question, best_quote, render_answer
+    from rag.retrieve import describe_retrieval
 
+    settings = settings_from_args(args)
     result = answer_question(
         args.question,
-        get_settings(),
+        settings,
         k=args.k,
         collection=args.collection,
         filters=parse_filters(",".join(args.filter)),
@@ -65,10 +96,12 @@ def cmd_ask(args: argparse.Namespace) -> None:
         for i, hit in retrieved_only:
             console.print(f"  [dim][{i}] {hit.label()}  (score {hit.score:.3f})[/]")
     console.print(
-        f"[dim]retrieval {result.retrieve_s}s · generacja {result.generate_s}s · "
+        f"[dim]retrieval {result.retrieve_s}s ({describe_retrieval(settings)}) · "
+        f"generacja {result.generate_s}s · "
         f"structured output: {result.mode}[/]"
     )
     if args.show_context:
+        console.rule(f"Kontekst · retrieval {describe_retrieval(settings)}")
         for i, hit in enumerate(result.hits, start=1):
             console.rule(f"[{i}] {hit.label()}")
             console.print(hit.text)
@@ -76,6 +109,7 @@ def cmd_ask(args: argparse.Namespace) -> None:
 
 def cmd_agent(args: argparse.Namespace) -> None:
     from rag.agent import AgentStep, run_agent
+    from rag.retrieve import describe_retrieval
 
     def show(step: AgentStep) -> None:
         if step.kind == "tool_call":
@@ -84,7 +118,8 @@ def cmd_agent(args: argparse.Namespace) -> None:
         else:
             console.print(Markdown(step.content))
 
-    settings = get_settings()
+    settings = settings_from_args(args)
+    console.print(f"[dim]retrieval {describe_retrieval(settings)}[/]")
     if args.question:
         run_agent(args.question, settings, on_step=show)
         return
@@ -101,14 +136,17 @@ SHORT_HEADERS = {
     "citation_hit": "cyt.",
     "inline_cited": "[n]",
     "latency_s": "t[s]",
+    "retrieval_s": "ret[s]",
     "human_acc": "ręczna",
 }
 
 
 def cmd_eval(args: argparse.Namespace) -> None:
     from rag.eval import evaluate, format_cell, load_golden, save_results
+    from rag.retrieve import describe_retrieval, enable_techniques
 
-    settings = get_settings()
+    settings = settings_from_args(args)
+    techniques = enable_techniques(settings)
     items = load_golden(Path(args.golden))
     results = evaluate(
         items, settings, generate=args.generate, collection=args.collection, level=args.level
@@ -118,6 +156,7 @@ def cmd_eval(args: argparse.Namespace) -> None:
     metric_cols = [c for c in summary if c != "questions" and summary[c] is not None]
     table = Table(
         title=f"Eval: {args.golden} · {settings.llm_model} · {args.collection or settings.collection}"
+        f" · retrieval: {describe_retrieval(settings)}"
     )
     table.add_column("id", no_wrap=True, min_width=7)
     # Kolumna z pytaniem dostaje to, co zostaje po metrykach (pełne pytania są w pliku .md).
@@ -138,7 +177,11 @@ def cmd_eval(args: argparse.Namespace) -> None:
         *(format_cell(summary.get(c)) for c in metric_cols),
     )
     console.print(table)
-    legend = "R@k = recall@k · MRR = mean reciprocal rank · ctx = znaki kontekstu w top-k"
+    legend = (
+        "R@k = recall@k · MRR = mean reciprocal rank · ctx = znaki kontekstu w top-k"
+        " · pytań = z source_ids (recall, MRR, F@k) / łącznie"
+        " · ret[s] = czas retrievalu na pytanie"
+    )
     if args.generate:
         legend += (
             " · odm. = poprawna odmowa/odpowiedź · cyt. = cytat z oczekiwanego źródła"
@@ -149,6 +192,7 @@ def cmd_eval(args: argparse.Namespace) -> None:
     label = f"{Path(args.golden).stem}_{args.collection or settings.collection}"
     if args.level != "source":
         label += f"_{args.level}"
+    label += "_" + ("+".join(techniques) if techniques else "dense")
     if args.generate:
         label += f"_{settings.llm_model.replace(':', '-').replace('/', '-')}"
     results |= {
@@ -156,6 +200,7 @@ def cmd_eval(args: argparse.Namespace) -> None:
         "collection": args.collection or settings.collection,
         "level": args.level,
         "generate": args.generate,
+        "techniques": techniques,
     }
     path = save_results(results, settings, Path("eval/results"), label)
     console.print(f"[dim]Zapisano: {path}[/]")
@@ -374,6 +419,7 @@ def build_parser() -> argparse.ArgumentParser:
         metavar="POLE=WARTOŚĆ",
         help="filtr metadanych, np. --filter system=D&D 5e (można powtarzać)",
     )
+    add_retrieval_flags(p)
     p.set_defaults(func=cmd_ask)
 
     p = sub.add_parser("review", help="ręczna ocena wygenerowanych odpowiedzi w pliku wyników JSON")
@@ -388,6 +434,7 @@ def build_parser() -> argparse.ArgumentParser:
 
     p = sub.add_parser("agent", help="agent z narzędziem search_docs")
     p.add_argument("question", nargs="?")
+    add_retrieval_flags(p)
     p.set_defaults(func=cmd_agent)
 
     p = sub.add_parser("eval", help="ewaluacja na złotym zbiorze")
@@ -400,6 +447,7 @@ def build_parser() -> argparse.ArgumentParser:
         help="granulacja source_ids: jak w złotym zbiorze albo na poziomie sekcji",
     )
     p.add_argument("--collection")
+    add_retrieval_flags(p)
     p.set_defaults(func=cmd_eval)
 
     p = sub.add_parser("check", help="smoke test środowiska")

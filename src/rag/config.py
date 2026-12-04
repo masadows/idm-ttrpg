@@ -16,12 +16,25 @@ from dotenv import load_dotenv
 
 STRUCTURED_OUTPUT_MODES = ("auto", "native", "tool", "prompt")
 CHUNKING_STRATEGIES = ("fixed", "recursive", "structure")
+BM25_MODEL = "Qdrant/bm25"
 
 
 def _env(name: str, default: str) -> str:
     """Zwraca zmienną środowiskową albo wartość domyślną (pusty string traktujemy jak brak)."""
     value = os.getenv(name)
     return value if value not in (None, "") else default
+
+
+def _env_bool(name: str, default: bool = False) -> bool:
+    """Przełącznik z `.env`: true/false."""
+    value = _env(name, str(default)).strip().lower()
+    if value in ("1", "true", "yes", "on"):
+        return True
+    if value in ("0", "false", "no", "off"):
+        return False
+    raise ValueError(
+        f"Dla zmiennej {name}={value!r} dozwolone są tylko: true/false, yes/no, on/off, 1/0"
+    )
 
 
 @dataclass(frozen=True)
@@ -59,6 +72,14 @@ class Settings:
     chunk_overlap: int
     structured_output: str
 
+    # --- Techniki retrievalu ---
+    retrieval_hybrid: bool = False  # dense + BM25, fuzja RRF
+    retrieval_rerank: bool = False  # cross-encoder na kandydatach (TODO)
+    retrieval_rewrite: bool = False  # przepisywanie zapytania przez LLM (TODO)
+    # retrieval_filter: bool = False # filtrowanie po metadanych (TODO)
+    # Liczba kandydatów: limit każdego prefetchu w hybrid search i wejściu rerankera.
+    rerank_candidates: int = 20
+
     def validate(self) -> None:
         """Sprawdza wartości, które łatwo wpisać błędnie, i rzuca czytelny błąd."""
         if self.structured_output not in STRUCTURED_OUTPUT_MODES:
@@ -69,6 +90,8 @@ class Settings:
             raise ValueError(f"CHUNKING={self.chunking!r}; dozwolone: {CHUNKING_STRATEGIES}")
         if self.chunk_overlap >= self.chunk_size:
             raise ValueError("CHUNK_OVERLAP musi być mniejszy niż CHUNK_SIZE")
+        if self.rerank_candidates < 1:
+            raise ValueError("RERANK_CANDIDATES musi być liczbą dodatnią")
 
     @property
     def is_local_ollama(self) -> bool:
@@ -121,6 +144,11 @@ def load_settings(env_file: str | None = ".env") -> Settings:
         chunk_size=int(_env("CHUNK_SIZE", "800")),
         chunk_overlap=int(_env("CHUNK_OVERLAP", "120")),
         structured_output=_env("STRUCTURED_OUTPUT", "auto"),
+        retrieval_hybrid=_env_bool("RETRIEVAL_HYBRID", False),
+        retrieval_rerank=_env_bool("RETRIEVAL_RERANK", False),
+        retrieval_rewrite=_env_bool("RETRIEVAL_REWRITE", False),
+        # retrieval_filter=_env_bool("RETRIEVAL_FILTER", False),
+        rerank_candidates=int(_env("RERANK_CANDIDATES", "20")),
     )
     settings.validate()
     return settings

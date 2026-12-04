@@ -1,7 +1,9 @@
 """Retrieval: zapytanie → embedding → top-k chunków z Qdranta.
 
-Tu są też miejsca do rozbudowy (TODO) – kolejne techniki poprawy retrievalu omawiane na kursie.
-Każde TODO jest opisane: co zrobić, gdzie, jak sprawdzić efekt (`make eval`).
+Techniki poprawy retrievalu są włączane przełącznikami (`RETRIEVAL_*` w `.env` albo flagi CLI
+`--hybrid`, `--rerank`, `--rewrite`, `--filter`) i składane w `retrieve()`, w kolejności:
+
+    rewrite → wyszukiwanie (dense albo hybrid) → filtr (w zapytaniu do Qdranta) → rerank
 """
 
 from __future__ import annotations
@@ -12,13 +14,17 @@ from typing import Any
 from qdrant_client import models
 
 from rag.config import Settings
-from rag.embeddings import embed_query
-from rag.store import get_client, search
+from rag.embeddings import embed_query, embed_sparse_query
+from rag.store import get_client, search, search_hybrid
 
 
 @dataclass
 class Hit:
-    """Wynik retrievalu: chunk z metadanymi i podobieństwem (cosine similarity)."""
+    """Wynik retrievalu: chunk z metadanymi i score.
+
+    Score zależy od techniki retrievalu:
+    dense - cosine similarity,
+    hybrid - wynik fuzji RRF (suma 1 / (stała + pozycja) z obu list, porównywalny tylko w obrębie zapytania)."""
 
     text: str
     score: float
@@ -41,6 +47,28 @@ class Hit:
         return label
 
 
+# Techniki w kolejności składania w `retrieve()`.
+# TECHNIQUES = ("rewrite", "hybrid", "filter", "rerank")
+TECHNIQUES = ("rewrite", "hybrid", "rerank")
+
+
+def enable_techniques(settings: Settings) -> list[str]:
+    """Zraca włączone techniki retrievalu lub pustą listę dla wyniku bazowego (dense)."""
+    return [t for t in TECHNIQUES if getattr(settings, f"retrieval_{t}")]
+
+
+def describe_retrieval(settings: Settings) -> str:
+    """Opis konfiguracji retrievalu do terminala."""
+    names = {
+        "hybrid": "hybrid (dense + BM25, RRF)",
+        "rerank": f"rerank (top-{settings.rerank_candidates})",
+    }
+    enabled = enable_techniques(settings)
+    if not enabled:
+        return "dense (bazowy, bez dodatkowych technik)"
+    return " → ".join(names.get(t, t) for t in enabled)
+
+
 def retrieve(
     query: str,
     settings: Settings,
@@ -48,22 +76,74 @@ def retrieve(
     collection: str | None = None,
     filters: dict[str, Any] | None = None,
 ) -> list[Hit]:
-    """Zwraca top-k chunków najbardziej podobnych do zapytania."""
+    """Zwraca top-k chunków dla zapytania."""
     k = k or settings.top_k
     collection = collection or settings.collection
+
+    if settings.retrieval_rewrite:
+        query = rewrite_query(query, settings)
+
+    query_filter = build_filter(filters)
+
+    limit = max(k, settings.rerank_candidates) if settings.retrieval_rerank else k
+    if settings.retrieval_hybrid:
+        hits = hybrid_search(query, settings, limit, collection, query_filter)
+    else:
+        hits = dense_search(query, settings, limit, collection, query_filter)
+    _check_embed_model(hits, settings)
+
+    if settings.retrieval_rerank:
+        hits = rerank(query, hits, k)
+    return hits
+
+
+def dense_search(
+    query: str,
+    settings: Settings,
+    k: int,
+    collection: str,
+    query_filter: models.Filter | None = None,
+) -> list[Hit]:
+    """Wynik bazowy: embedding zapytania → wyszukiwanie dense w Qdrant → top-k chunków."""
     client = get_client(settings.qdrant_url)
+    points = search(
+        client, collection, embed_query(query, settings), k=k, query_filter=query_filter
+    )
+    return to_hits(points)
 
-    # TODO(query-rewriting): query = rewrite_query(query, settings)
-    vector = embed_query(query, settings)
-    points = search(client, collection, vector, k=k, query_filter=build_filter(filters))
-    # TODO(hybrid): zamiast `search` wywołaj `hybrid_search(...)`.
-    # TODO(reranking): pobierz więcej kandydatów (np. 20) i wywołaj `rerank(query, hits, k)`.
 
+def hybrid_search(
+    query: str,
+    settings: Settings,
+    k: int,
+    collection: str,
+    query_filter: models.Filter | None = None,
+) -> list[Hit]:
+    """Hybrid search = dense (embeddingi) + sparse (BM25), fuzja RRF.
+
+    Dlaczego: embeddingi gubią dokładne dopasowania (numery paragrafów, nazwy własne, skróty),
+    a BM25 (bag of words) radzi sobie z nimi świetnie.
+    Każda metoda zwraca `RERANK_CANDIDATES` kandydatów, a fuzja RRF łączy obie listy po pozycjach.
+    """
+    client = get_client(settings.qdrant_url)
+    points = search_hybrid(
+        client,
+        collection,
+        dense=embed_query(query, settings),
+        sparse=embed_sparse_query(query),
+        k=k,
+        candidates=max(k, settings.rerank_candidates),
+        query_filter=query_filter,
+    )
+    return to_hits(points)
+
+
+def to_hits(points: list[models.ScoredPoint]) -> list[Hit]:
+    """Konwertuje wynik Qdranta na listę `Hit` (tekst, score, metadane)."""
     hits = []
     for p in points:
         payload = dict(p.payload or {})
         hits.append(Hit(text=payload.pop("text", ""), score=p.score, metadata=payload))
-    _check_embed_model(hits, settings)
     return hits
 
 
@@ -75,11 +155,6 @@ def _check_embed_model(hits: list[Hit], settings: Settings) -> None:
             f"Kolekcja zindeksowana modelem {indexed_with!r}, a EMBED_MODEL={settings.embed_model!r}. "
             "Embeddingi z różnych modeli są nieporównywalne – uruchom: make ingest ARGS=--recreate"
         )
-
-
-# =============================================================================== TODO
-# Poniższe funkcje są szkieletami do samodzielnej implementacji. Po każdej zmianie
-# uruchom `make eval` i porównaj recall@k / MRR z wersją bazową (eval/results/).
 
 
 def build_filter(filters: dict[str, Any] | None) -> models.Filter | None:
@@ -105,28 +180,7 @@ def build_filter(filters: dict[str, Any] | None) -> models.Filter | None:
     )
 
 
-def hybrid_search(query: str, settings: Settings, k: int) -> list[Hit]:
-    """TODO(hybrid): hybrid search = dense (embeddingi) + sparse (BM25), fuzja RRF.
-
-    Dlaczego: embeddingi gubią dokładne dopasowania (numery paragrafów, nazwy własne, skróty),
-    a BM25 (bag of words) radzi sobie z nimi świetnie. Połączenie zwykle poprawia recall.
-
-    Co zrobić:
-    1. `uv add fastembed` (dopisuje zależność do pyproject.toml).
-    2. W `store.ensure_collection` dodaj `sparse_vectors_config={"bm25":
-       models.SparseVectorParams(modifier=models.Modifier.IDF)}`.
-    3. W ingeście licz wektory sparse: `from fastembed import SparseTextEmbedding;
-       SparseTextEmbedding("Qdrant/bm25")` i zapisuj je obok dense:
-       `vector={"dense": [...], "bm25": models.SparseVector(indices=..., values=...)}`.
-       Uwaga: model "Qdrant/bm25" domyślnie używa stemmera angielskiego – sprawdź parametr
-       `language` i porównaj wyniki dla polskiego tekstu.
-    4. Tutaj użyj Query API z fuzją:
-       `client.query_points(collection, prefetch=[models.Prefetch(query=dense, using="dense",
-       limit=20), models.Prefetch(query=sparse, using="bm25", limit=20)],
-       query=models.FusionQuery(fusion=models.Fusion.RRF), limit=k)`.
-    Jak sprawdzić: `make eval` przed i po – szczególnie pytania z numerami/nazwami.
-    """
-    raise NotImplementedError("TODO(hybrid): zobacz docstring hybrid_search()")
+# =============================================================================== TODO
 
 
 def rerank(query: str, hits: list[Hit], k: int) -> list[Hit]:

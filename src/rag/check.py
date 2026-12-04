@@ -6,16 +6,16 @@ co zrobić. Kolejne kroki zależą od poprzednich, więc zatrzymujemy się na pi
 
 from __future__ import annotations
 
+import time
 from collections.abc import Callable
 
 import httpx
-import time
 from rich.console import Console
 
 from rag.agent import SEARCH_DOCS_TOOL
 from rag.chunking import Chunk
 from rag.config import Settings
-from rag.embeddings import embed_documents, embed_query
+from rag.embeddings import embed_documents, embed_query, embed_sparse_documents
 from rag.generate import answer_question
 from rag.llm import chat_kwargs, llm_client
 from rag.store import ensure_collection, get_client, upsert_chunks
@@ -123,7 +123,14 @@ def check_rag(settings: Settings) -> str:
     ensure_collection(client, CHECK_COLLECTION, dim=len(vectors[0]), recreate=True)
     timings["ensure_collection"] = time.perf_counter() - t0
     t0 = time.perf_counter()
-    upsert_chunks(client, CHECK_COLLECTION, chunks, vectors, settings.embed_model)
+    upsert_chunks(
+        client,
+        CHECK_COLLECTION,
+        chunks,
+        vectors,
+        embed_sparse_documents(texts),
+        settings.embed_model,
+    )
     timings["upsert_chunks"] = time.perf_counter() - t0
     try:
         t0 = time.perf_counter()

@@ -19,6 +19,9 @@ Metryki generacji (`--generate`):
 - citation_hit: wśród cytowanych chunków jest oczekiwane źródło,
 - inline_cited: odpowiedź ma w tekście znaczniki [n] przy twierdzeniach,
 - latency_s: czas retrieval + generacja.
+
+Czas: retrieval_s - sam retrieval (embedding zapytania + wyszukiwanie [+ techniki] per pytanie,
+mierzony także bez opcji `--generate`, żeby było widać koszt techniki.
 """
 
 from __future__ import annotations
@@ -195,11 +198,16 @@ def evaluate(
             return [str(hit.metadata["section_id"])]
         return to_level(hit.source_ids, level)
 
+    if items:
+        # Rozgrzewkowe zapytanie w celu załadowania modeli
+        retrieve(items[0].question, settings, k=max_k, collection=collection)
     for item in items:
         row: dict[str, Any] = {"id": item.id, "question": item.question, "tags": item.tags}
+        t0 = time.perf_counter()
         hits: list[Hit] = retrieve(
             item.question, settings, k=max_k, collection=collection, filters=filters
         )
+        row["retrieval_s"] = time.perf_counter() - t0
         row["retrieved_sources"] = retrieved_sources(hits)
         if generate:
             result = answer_question(
@@ -241,7 +249,15 @@ def _mean(rows: list[dict[str, Any]], key: str) -> float | None:
 def summarize(rows: list[dict[str, Any]], ks: tuple[int, ...]) -> dict[str, Any]:
     """Średnie metryk po wszystkich pytaniach."""
     summary: dict[str, Any] = {"questions": len(rows)}
-    keys = ["mrr", "ctx_chars", "refusal_ok", "citation_hit", "inline_cited", "latency_s"]
+    keys = [
+        "mrr",
+        "ctx_chars",
+        "refusal_ok",
+        "citation_hit",
+        "inline_cited",
+        "latency_s",
+        "retrieval_s",
+    ]
     for key in [*(f"recall@{k}" for k in ks), *keys]:
         summary[key] = _mean(rows, key)
     return summary
