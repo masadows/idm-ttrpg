@@ -27,6 +27,12 @@ def test_parse_filters_empty_and_multiple():
     }
 
 
+def test_parse_filters_lists_and_ranges():
+    assert parse_filters("system=D&D 5e|Mythras") == {"system": ["D&D 5e", "Mythras"]}
+    assert parse_filters("page>=3,page<=5") == {"page": {"gte": 3, "lte": 5}}
+    assert parse_filters("valid_from<=2026-10-01") == {"valid_from": {"lte": "2026-10-01"}}
+
+
 def test_parse_filters_rejects_missing_equals():
     with pytest.raises(ValueError, match="pole=wartość"):
         parse_filters("system")

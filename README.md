@@ -180,8 +180,11 @@ Wszystkie ustawienia są w `.env` (szablon: `.env.example`), wczytuje je `src/ra
 | `EMBED_QUERY_INSTRUCTION` | instrukcja RPG dla qwen3-embedding | doklejana do zapytań (nie do dokumentów) |
 | `STRUCTURED_OUTPUT` | `auto` | `auto` / `native` / `tool` / `prompt` |
 | `RETRIEVAL_HYBRID` | `false` | hybrid search: dense + BM25, fuzja RRF (flaga `--hybrid` / `--no-hybrid`) |
-| `RETRIEVAL_RERANK`, `RETRIEVAL_REWRITE`, `RETRIEVAL_FILTER` | `false` | reranking, query rewriting, filtr po metadanych – TODO (flagi `--rerank`, `--rewrite`, `--filter`) |
+| `RETRIEVAL_RERANK` | `false` | reranking kandydatów cross-encoderem (flaga `--rerank`) |
+| `RETRIEVAL_REWRITE` | `false` | query rewriting przez LLM; szukamy oryginałem i wersją przepisaną (flaga `--rewrite`) |
+| `RETRIEVAL_SYSTEM_FILTER` | `false` | filtr `system`, gdy pytanie nazywa dokładnie jeden system (flaga `--system-filter`) |
 | `RERANK_CANDIDATES` | `20` | kandydaci z każdego wyszukiwania (prefetch w hybrid) i wejście rerankera |
+| `RERANK_MODEL` | `fastembed:BAAI/bge-reranker-v2-m3-int8` | model cross-encodera (FastEmbed/ONNX, wielojęzyczny) |
 
 ## Structured output: trzy tryby
 
@@ -203,7 +206,16 @@ Złoty zbiór `eval/golden_rpg.jsonl` zawiera pytania przekrojowe dla wszystkich
 ```bash
 make eval-rpg                        # porównanie rpg_structure vs rpg_fixed (poziom source i section)
 make eval-rpg ARGS=--generate        # + ocena wygenerowanych odpowiedzi, odmów i cytowań
+make eval ARGS="--rerank --system-filter"       # pojedyncze techniki na tych samych danych
+make eval ARGS="--tags dnd"                     # tylko pytania o D&D (tag z golden)
+make eval ARGS="--filter system=D&D 5e"         # ręczny filtr metadanych
 ```
+
+Poza `recall@k` i `MRR` eval liczy `foreign@k` – odsetek chunków w top-k z pliku spoza
+`source_ids` pytania. To wychwytuje sytuację, w której trafna reguła D&D trafia do kontekstu
+obok prawie identycznych fragmentów SW5e/Mythras (recall tego nie karze, a model dostaje
+sprzeczny kontekst). Wyniki są zapisywane per pytanie i per tag (`summary_by_tag`), więc widać,
+które kategorie poprawia dana technika. Pytanie z kilkoma tagami liczy się w każdym z nich.
 
 ### Ręczna ocena odpowiedzi (`rag review`)
 
@@ -219,21 +231,30 @@ Oceny są zapisywane bezpośrednio w pliku JSON (`human_label`, `human_score`, `
 (`summary.human_review`) liczbę ocenionych oraz pominiętych pytań, liczności i udziały etykiet
 (`correct`, `incorrect`, `refusal_ok`, `refusal_bad`) oraz metrykę `human_score`. To samo
 podsumowanie jest generowane osobno dla każdego tagu w polu `summary.human_review.by_tag`.
-Przy wielu tagach pytanie jest przypisywane wyłącznie do pierwszego tagu.
+Pytanie z wieloma tagami liczy się w każdym z nich.
 
 ## Podsumowanie pomiaru bazowego E1
 [`eval/results/E1/E1_results.md`](eval/results/E1/E1_results.md).
 
-## Co dalej (TODO)
+## Techniki retrievalu
 
-W `src/rag/retrieve.py` znajdują się miejsca na dalsze rozszerzenia – po każdej zmianie uruchom `make eval-rpg`:
+Wszystkie techniki są domyślnie wyłączone (wynik bazowy = dense top-k). Po każdej zmianie
+uruchom `make eval-rpg` i porównaj wyniki w `eval/results/`:
 
-| TODO | Gdzie | Idea |
+| Technika | Gdzie | Idea |
 |------|-------|------|
-| `TODO(hybrid)` | `hybrid_search()`, `store.py` | dense + sparse BM25 (FastEmbed `Qdrant/bm25`), fuzja RRF – szczególnie skuteczna dla dokładnych nazw własnych zaklęć i potworów |
-| `TODO(reranking)` | `rerank()` | cross-encoder `BAAI/bge-reranker-v2-m3` na top-20 kandydatach |
-| `TODO(metadata-filtering)` | `build_filter()` | rozbudowa filtrów payloadu (`MatchAny`, zakresy stron) |
-| `TODO(query-rewriting)` | `rewrite_query()` | tłumaczenie polskich zapytań gracza na angielskie terminy z podręczników (cross-lingual query expansion) |
+| hybrid (`--hybrid`) | `hybrid_search()`, `store.py` | dense + sparse BM25 (FastEmbed `Qdrant/bm25`), fuzja RRF – dokładne nazwy zaklęć, kości, skróty |
+| reranking (`--rerank`) | `rerank()`, `rerank.py` | cross-encoder `BAAI/bge-reranker-v2-m3-int8` (ONNX) na top-20 kandydatach; pytania PL, korpus EN |
+| system filter (`--system-filter`) | `effective_filters()`, `systems.py` | `system` z nazwy systemu w pytaniu; tylko gdy nazwany jest dokładnie jeden (pytania porównawcze bez filtra) |
+| query rewriting (`--rewrite`) | `rewrite_query()`, `rewrite.py` | tłumaczenie polskich pytań gracza na angielskie terminy z podręczników; szukanie oryginałem i wersją przepisaną, fuzja RRF |
+| metadata filtering (`--filter`) | `build_filter()` | równość, listy (`MatchAny`) i zakresy (`Range`/`DatetimeRange`) po payloadzie |
+
+### Co dalej
+
+- nowe kategorie w golden (`exact`, `neighbors`, `paraphrase`, `cross_system`) i przegląd etykiet,
+- contextual headers i sąsiednie chunki w retrievalu,
+- budżet kontekstu i kolejność fragmentów („lost in the middle”),
+- `citation_precision` i opcjonalny LLM-as-judge.
 
 ## Struktura repozytorium
 

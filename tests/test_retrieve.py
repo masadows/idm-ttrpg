@@ -13,7 +13,7 @@ from rag.config import Settings, load_settings
 from rag.embeddings import BM25_OPTIONS
 from rag.store import ensure_collection, get_client, upsert_chunks
 
-# Tekst → (wektor dense, tokeny BM25, metadane RPG). Dense dopasowuje temat,
+# Tekst -> (wektor dense, tokeny BM25, metadane RPG). Dense dopasowuje temat,
 # ale BM25 znajduje dokładne oznaczenie kości w statblocku.
 DOCS = {
     "Fireball is a 3rd-level evocation spell.": (
@@ -50,19 +50,21 @@ VOCAB = {
 
 
 def sparse(tokens: list[str]) -> models.SparseVector:
-    """Tworzy mały wektor sparse z tokenów przykładowego zbioru."""
+    """Tworzy maĹ‚y wektor sparse z tokenĂłw przykĹ‚adowego zbioru."""
     ids = sorted({VOCAB[token] for token in tokens if token in VOCAB})
     return models.SparseVector(indices=ids, values=[1.0] * len(ids))
 
 
 @pytest.fixture
 def settings(monkeypatch: pytest.MonkeyPatch) -> Settings:
-    """Przygotowuje małą kolekcję RPG i atrapy embeddingów."""
+    """Przygotowuje maĹ‚Ä… kolekcjÄ™ RPG i atrapy embeddingĂłw."""
     for variable in (
         "RETRIEVAL_HYBRID",
         "RETRIEVAL_RERANK",
         "RETRIEVAL_REWRITE",
+        "RETRIEVAL_SYSTEM_FILTER",
         "RERANK_CANDIDATES",
+        "RERANK_MODEL",
     ):
         monkeypatch.delenv(variable, raising=False)
 
@@ -137,18 +139,74 @@ def test_hybrid_search_requires_bm25_vectors(settings: Settings) -> None:
         rt.retrieve("Fireball", old_collection)
 
 
-@pytest.mark.parametrize(
-    ("field", "message"),
-    [
-        ("retrieval_rerank", "TODO\\(reranking\\)"),
-        ("retrieval_rewrite", "TODO\\(query-rewriting\\)"),
-    ],
-)
-def test_unimplemented_techniques_raise_readable_error(
-    settings: Settings, field: str, message: str
+def test_rerank_reorders_candidates_by_cross_encoder(
+    settings: Settings, monkeypatch: pytest.MonkeyPatch
 ) -> None:
-    with pytest.raises(NotImplementedError, match=message):
-        rt.retrieve("Fireball", replace(settings, **{field: True}))
+    # Atrapa cross-encodera
+    monkeypatch.setattr(
+        rt,
+        "score_pairs",
+        lambda _model, _query, texts: [0.9 if "8d6" in text else 0.1 for text in texts],
+    )
+    reranked = replace(settings, retrieval_rerank=True)
+    hits = rt.retrieve("Fireball 8d6", reranked, k=2)
+    assert hits[0].text == "The monster has 8d6 hit points."
+    assert hits[0].score == pytest.approx(0.9)
+    assert rt.describe_retrieval(reranked).startswith("rerank")
+
+
+def test_rewrite_searches_original_and_rewritten_query(
+    settings: Settings, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    monkeypatch.setattr(rt, "rewrite_query", lambda _query, _settings: "monster 8d6")
+    monkeypatch.setattr(
+        rt,
+        "embed_query",
+        lambda query, _settings: [0.0, 1.0] if query == "monster 8d6" else [1.0, 0.0],
+    )
+    rewritten = replace(settings, retrieval_rewrite=True)
+    hits = rt.retrieve("Osmal goĹ›cia kulÄ… ognia", rewritten, k=2)
+    assert {hit.text for hit in hits} == {
+        "Fireball is a 3rd-level evocation spell.",
+        "The monster has 8d6 hit points.",
+    }
+    assert rt.describe_retrieval(rewritten).startswith("rewrite")
+
+
+def test_system_filter_applies_only_when_question_names_one_system(settings: Settings) -> None:
+    filtered = replace(settings, retrieval_system_filter=True)
+    hits = rt.retrieve("Fireball 8d6 w D&D 5e", filtered, k=3)
+    assert len(hits) == 2
+    assert all(hit.metadata["system"] == "D&D 5e" for hit in hits)
+
+    # Pytanie bez nazwy systemu.
+    assert len(rt.retrieve("Fireball 8d6", filtered, k=3)) == 3
+    assert len(rt.retrieve("Fireball w D&D 5e i Mythras", filtered, k=3)) == 3
+
+
+def test_manual_system_filter_has_priority(settings: Settings) -> None:
+    filtered = replace(settings, retrieval_system_filter=True)
+    hits = rt.retrieve("Fireball 8d6 w D&D 5e", filtered, k=3, filters={"system": "Mythras"})
+    assert [hit.metadata["system"] for hit in hits] == ["Mythras"]
+
+
+def test_build_filter_supports_lists_and_ranges() -> None:
+    query_filter = rt.build_filter(
+        {"system": ["D&D 5e", "Mythras"], "page": {"gte": 10}, "valid_from": {"lte": "2026-01-01"}}
+    )
+    assert query_filter is not None
+    system, page, valid_from = query_filter.must
+    assert isinstance(system.match, models.MatchAny)
+    assert system.match.any == ["D&D 5e", "Mythras"]
+    assert isinstance(page.range, models.Range) and page.range.gte == 10
+    assert isinstance(valid_from.range, models.DatetimeRange)
+
+
+def test_rrf_fuse_is_deterministic_for_equal_scores() -> None:
+    first = [rt.Hit("b", 1.0, {}, id="b"), rt.Hit("a", 1.0, {}, id="a")]
+    second = [rt.Hit("a", 1.0, {}, id="a"), rt.Hit("b", 1.0, {}, id="b")]
+    fused = rt.rrf_fuse([first, second], k=2)
+    assert [hit.id for hit in fused] == ["a", "b"]  # remis rozstrzyga id
 
 
 def test_retrieval_switches_load_from_environment(monkeypatch: pytest.MonkeyPatch) -> None:
@@ -159,7 +217,7 @@ def test_retrieval_switches_load_from_environment(monkeypatch: pytest.MonkeyPatc
     assert not settings.retrieval_rerank
     assert settings.rerank_candidates == 30
 
-    monkeypatch.setenv("RETRIEVAL_RERANK", "może")
+    monkeypatch.setenv("RETRIEVAL_RERANK", "moĹĽe")
     with pytest.raises(ValueError, match="RETRIEVAL_RERANK"):
         load_settings(env_file=None)
 
@@ -177,7 +235,7 @@ def test_cli_retrieval_flags_override_environment(monkeypatch: pytest.MonkeyPatc
 
 
 def test_bm25_tokenization_of_rule_text_from_pdf() -> None:
-    """Zapis obrażeń `63 (18d6)` z DMBasicRulesv.pdf zachowuje ważne tokeny."""
+    """Zapis obraĹĽeĹ„ `63 (18d6)` z DMBasicRulesv.pdf zachowuje waĹĽne tokeny."""
     assert SimpleTokenizer.tokenize("63 (18d6) fire damage on a failed save, or") == [
         "63",
         "18d6",

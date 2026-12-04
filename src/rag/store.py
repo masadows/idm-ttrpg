@@ -99,6 +99,11 @@ def upsert_chunks(
         client.upsert(collection_name=collection, points=points[i : i + 256])
 
 
+def _sorted(points: list[models.ScoredPoint]) -> list[models.ScoredPoint]:
+    """Sortuje malejąco po score, a remisy rozstrzyga po id punktu."""
+    return sorted(points, key=lambda p: (-(p.score or 0.0), str(p.id)))
+
+
 def search(
     client: QdrantClient,
     collection: str,
@@ -116,7 +121,7 @@ def search(
         query_filter=query_filter,
         with_payload=True,
     )
-    return response.points
+    return _sorted(response.points)
 
 
 def search_hybrid(
@@ -145,7 +150,7 @@ def search_hybrid(
         limit=k,
         with_payload=True,
     )
-    return response.points
+    return _sorted(response.points)
 
 
 def _require_collection(client: QdrantClient, collection: str) -> None:

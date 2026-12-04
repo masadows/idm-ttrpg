@@ -6,10 +6,16 @@ Format złotego zbioru (JSONL, jeden obiekt na linię):
 
 `source_ids` to identyfikatory źródeł niezależne od chunkingu (patrz `ingest.source_ids_for`
 oraz `rpg.py`). Pusta lista oznacza pytanie spoza dokumentów – oczekujemy, że model odmówi.
+`tags` to kategorie pytań: średnie liczymy też per tag (`summary_by_tag`), żeby zobaczyć, który
+typ pytań psuje się albo poprawia po zmianie techniki. Inne pola (np. `quotes`, `system`) są
+dozwolone – trafiają do `GoldItem.extra` i nie przerywają wczytywania.
 
 Metryki retrievalu (liczone tylko dla pytań z niepustym `source_ids`):
 - recall@k: jaka część oczekiwanych źródeł pojawiła się w top-k chunkach,
 - MRR (Mean Reciprocal Rank): średnia z 1/pozycja pierwszego trafnego chunka (0, gdy brak).
+- foreign@k: odsetek chunków w top-k (k = TOP_K) z pliku spoza `source_ids` pytania. Recall
+  tego nie karze: obok trafnego chunka z D&D mogą trafić prawie identyczne reguły z SW5e albo
+  Mythras – `foreign@k` pokazuje, ile obcych fragmentów trafia do kontekstu.
 - ctx_chars: ile znaków kontekstu trafia do modelu (top-k chunków) – przy porównywaniu
   strategii chunkingu recall@k ma sens tylko obok tego budżetu (większe chunki = wyższy recall).
 - retrieved_sources: źródła i indeksy chunków zwrócone przez retrieval, w kolejności trafności.
@@ -20,8 +26,8 @@ Metryki generacji (`--generate`):
 - inline_cited: odpowiedź ma w tekście znaczniki [n] przy twierdzeniach,
 - latency_s: czas retrieval + generacja.
 
-Czas: retrieval_s - sam retrieval (embedding zapytania + wyszukiwanie [+ techniki] per pytanie,
-mierzony także bez opcji `--generate`, żeby było widać koszt techniki.
+Czas: retrieval_s – sam retrieval (embedding zapytania + wyszukiwanie [+ techniki, np. wywołanie
+LLM przy --rewrite]) per pytanie, mierzony także bez `--generate`, żeby było widać koszt techniki.
 """
 
 from __future__ import annotations
@@ -29,13 +35,18 @@ from __future__ import annotations
 import json
 import statistics
 import time
-from dataclasses import asdict, dataclass, field
+from dataclasses import asdict, dataclass, field, fields
 from pathlib import Path
 from typing import Any
 
 from rag.config import Settings
 from rag.generate import answer_question
-from rag.retrieve import Hit, retrieve
+from rag.retrieve import Hit, effective_filters, retrieve
+
+# Rozgrzewka na osobnym pytaniu, nie na `items[0]`: pierwsze zapytanie ładuje modele
+# (embedding, BM25, reranker, LLM do rewrite), a jego koszt zawyżałby średni `retrieval_s`.
+# Osobne pytanie chroni też cache rewrite'u przed „rozgrzaniem” pierwszego pytania z golden.
+WARMUP_QUESTION = "Jak działa test umiejętności w grach fabularnych?"
 
 HUMAN_SCORES: dict[str, float] = {
     "correct": 1.0,
@@ -43,6 +54,8 @@ HUMAN_SCORES: dict[str, float] = {
     "incorrect": 0.0,
     "refusal_bad": 0.0,
 }
+
+TAG_ORDER = ("exact", "neighbors", "paraphrase", "cross_system")
 
 
 @dataclass
@@ -54,15 +67,28 @@ class GoldItem:
     tags: list[str] = field(default_factory=list)
     needs_review: bool = False
     section_ids: list[str] = field(default_factory=list)
+    extra: dict[str, Any] = field(default_factory=dict)  # pola spoza schematu (np. quotes)
 
 
 def load_golden(path: Path) -> list[GoldItem]:
     """Wczytuje złoty zbiór z pliku JSONL (puste linie są pomijane)."""
+    known = {f.name for f in fields(GoldItem)} - {"extra"}
     items = []
     for line in path.read_text(encoding="utf-8").splitlines():
         if line.strip():
-            items.append(GoldItem(**json.loads(line)))
+            data = json.loads(line)
+            extra = {k: data.pop(k) for k in list(data) if k not in known}
+            items.append(GoldItem(**data, extra=extra))
     return items
+
+
+def filter_by_tags(items: list[GoldItem], tags: list[str]) -> list[GoldItem]:
+    """Pytania mające co najmniej jeden z podanych tagów (`rag eval --tags exact,dnd`)."""
+    selected = [item for item in items if set(item.tags) & set(tags)]
+    if not selected:
+        available = ", ".join(sorted({t for item in items for t in item.tags}))
+        raise ValueError(f"Żadne pytanie nie ma tagów {tags}. Dostępne tagi: {available}")
+    return selected
 
 
 # --------------------------------------------------------------------------- metryki
@@ -80,6 +106,23 @@ def reciprocal_rank(retrieved: list[list[str]], relevant: list[str]) -> float:
         if set(ids) & set(relevant):
             return 1.0 / rank
     return 0.0
+
+
+def foreign_at_k(sources: list[str], relevant: list[str], k: int) -> float:
+    """Odsetek chunków w top-k, których plik (`source`) nie występuje w oczekiwanych źródłach.
+
+    Args:
+        sources: pliki kolejnych pobranych chunków (`Hit.metadata["source"]`).
+        relevant: oczekiwane `source_ids` pytania (`plik.pdf#rozdzial/...` → plik `plik.pdf`).
+
+    Przykład: pytanie o D&D, a w top-5 chunki z SW5e i Mythras → foreign@5 rośnie, mimo że
+    recall może być wysoki (trafny chunk też jest w top-5, tylko obok obcych).
+    """
+    top = sources[:k]
+    if not top:
+        return 0.0
+    expected = {sid.split("#", 1)[0] for sid in relevant}
+    return sum(source not in expected for source in top) / len(top)
 
 
 def to_level(source_ids: list[str], level: str) -> list[str]:
@@ -155,8 +198,8 @@ def apply_human_grades(results: dict[str, Any]) -> dict[str, Any]:
 
     by_tag: dict[str, list[dict[str, Any]]] = {}
     for row in rows:
-        tags = row.get("tags") or ["bez_tagu"]
-        by_tag.setdefault(str(tags[0]), []).append(row)
+        for tag in row.get("tags") or ["bez_tagu"]:
+            by_tag.setdefault(str(tag), []).append(row)
 
     overall = review_stats(rows)
     results.setdefault("summary", {}).update(
@@ -189,8 +232,10 @@ def evaluate(
         level: "source" – identyfikatory jak w złotym zbiorze (np. wpis `.../fireball`);
             "section" – porównanie na poziomie sekcji: używamy `section_id` z chunka
             i opcjonalnego pola `section_ids` w złotym zbiorze, a `to_level` jest fallbackiem.
+        filters: ręczny filtr metadanych (`rag ask --filter`); techniki (np. filtr systemu)
+            dokładają swoje warunki w `retrieve()`.
     """
-    max_k = max(ks)
+    max_k = max(max(ks), settings.top_k)  # foreign@TOP_K i ctx potrzebują co najmniej TOP_K hitów
     rows: list[dict[str, Any]] = []
 
     def hit_ids(hit: Hit) -> list[str]:
@@ -199,15 +244,21 @@ def evaluate(
         return to_level(hit.source_ids, level)
 
     if items:
-        # Rozgrzewkowe zapytanie w celu załadowania modeli
-        retrieve(items[0].question, settings, k=max_k, collection=collection)
+        # Rozgrzewka bez pomiaru – patrz WARMUP_QUESTION.
+        retrieve(WARMUP_QUESTION, settings, k=max_k, collection=collection, filters=filters)
     for item in items:
         row: dict[str, Any] = {"id": item.id, "question": item.question, "tags": item.tags}
         t0 = time.perf_counter()
         hits: list[Hit] = retrieve(
             item.question, settings, k=max_k, collection=collection, filters=filters
         )
-        row["retrieval_s"] = time.perf_counter() - t0
+        row["retrieval_s"] = round(time.perf_counter() - t0, 3)
+        if settings.retrieval_rewrite:
+            from rag.rewrite import rewrite_query
+
+            row["rewritten_query"] = rewrite_query(item.question, settings)  # z cache
+        if settings.retrieval_system_filter:
+            row["filter"] = effective_filters(item.question, settings, filters)
         row["retrieved_sources"] = retrieved_sources(hits)
         if generate:
             result = answer_question(
@@ -237,8 +288,16 @@ def evaluate(
             for k in ks:
                 row[f"recall@{k}"] = recall_at_k(retrieved, relevant, k)
             row["mrr"] = reciprocal_rank(retrieved, relevant)
+            sources = [str(h.metadata.get("source", "")) for h in hits]
+            row[f"foreign@{settings.top_k}"] = foreign_at_k(
+                sources, item.source_ids, settings.top_k
+            )
         rows.append(row)
-    return {"rows": rows, "summary": summarize(rows, ks)}
+    return {
+        "rows": rows,
+        "summary": summarize(rows, ks, settings.top_k),
+        "summary_by_tag": summarize_by_tag(rows, ks, settings.top_k),
+    }
 
 
 def _mean(rows: list[dict[str, Any]], key: str) -> float | None:
@@ -246,11 +305,12 @@ def _mean(rows: list[dict[str, Any]], key: str) -> float | None:
     return round(statistics.mean(values), 3) if values else None
 
 
-def summarize(rows: list[dict[str, Any]], ks: tuple[int, ...]) -> dict[str, Any]:
+def summarize(rows: list[dict[str, Any]], ks: tuple[int, ...], top_k: int) -> dict[str, Any]:
     """Średnie metryk po wszystkich pytaniach."""
     summary: dict[str, Any] = {"questions": len(rows)}
     keys = [
         "mrr",
+        f"foreign@{top_k}",
         "ctx_chars",
         "refusal_ok",
         "citation_hit",
@@ -261,6 +321,30 @@ def summarize(rows: list[dict[str, Any]], ks: tuple[int, ...]) -> dict[str, Any]
     for key in [*(f"recall@{k}" for k in ks), *keys]:
         summary[key] = _mean(rows, key)
     return summary
+
+
+def ordered_tags(rows: list[dict[str, Any]]) -> list[str]:
+    """Tagi występujące w wynikach w kolejności: `TAG_ORDER`, potem pozostałe alfabetycznie."""
+    present = {tag for r in rows for tag in r["tags"]}
+    return [t for t in TAG_ORDER if t in present] + sorted(present - set(TAG_ORDER))
+
+
+def summarize_by_tag(
+    rows: list[dict[str, Any]], ks: tuple[int, ...], top_k: int
+) -> dict[str, dict[str, Any]]:
+    """Średnie metryk per tag; pytanie z kilkoma tagami liczy się w każdym z nich.
+
+    `questions` – wszystkie pytania z tagiem; `with_sources` – te z niepustym `source_ids`,
+    czyli liczba, z której liczone są recall@k, MRR i foreign@k.
+    """
+    by_tag: dict[str, dict[str, Any]] = {}
+    for tag in ordered_tags(rows):
+        tagged = [r for r in rows if tag in r["tags"]]
+        summary = summarize(tagged, ks, top_k)
+        # Metryki retrievalu (mrr) są tylko w wierszach pytań z source_ids.
+        summary["with_sources"] = sum(r.get("mrr") is not None for r in tagged)
+        by_tag[tag] = summary
+    return by_tag
 
 
 def to_markdown(results: dict[str, Any], title: str) -> str:
@@ -281,6 +365,15 @@ def to_markdown(results: dict[str, Any], title: str) -> str:
         lines.append(f"| {r['id']} | {r['question']} | {values} |")
     means = " | ".join(f"**{format_cell(summary[c])}**" for c in cols)
     lines.append(f"| **średnia** | {summary['questions']} pytań | {means} |")
+
+    if by_tag := results.get("summary_by_tag"):
+        lines += ["", "## Per kategoria (tag)", ""]
+        lines.append("| kategoria | pytań (z source_ids / łącznie) | " + " | ".join(cols) + " |")
+        lines.append("|" + "---|" * (len(cols) + 2))
+        for tag, s in by_tag.items():
+            values = " | ".join(format_cell(s.get(c)) for c in cols)
+            lines.append(f"| {tag} | {s['with_sources']} / {s['questions']} | {values} |")
+
     if review := summary.get("human_review"):
         lines.extend(
             [
@@ -290,7 +383,7 @@ def to_markdown(results: dict[str, Any], title: str) -> str:
                 f"- Ocenione: {review['graded']}/{review['graded'] + review['ungraded']}",
                 f"- Pominięte: {review['ungraded']}",
                 "",
-                "| pierwszy tag | ocenione | pominięte | poprawne | niepoprawne | poprawne odmowy | niepoprawne odmowy | human_score |",
+                "| tag | ocenione | pominięte | poprawne | niepoprawne | poprawne odmowy | niepoprawne odmowy | human_score |",
                 "|---|---:|---:|---:|---:|---:|---:|---:|",
             ]
         )
