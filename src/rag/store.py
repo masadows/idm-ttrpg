@@ -121,7 +121,7 @@ def search(
         query_filter=query_filter,
         with_payload=True,
     )
-    return _sorted(response.points)
+    return response.points
 
 
 def search_hybrid(
@@ -147,10 +147,10 @@ def search_hybrid(
             models.Prefetch(query=sparse, using=BM25, limit=candidates, filter=query_filter),
         ],
         query=models.FusionQuery(fusion=models.Fusion.RRF),
-        limit=k,
+        limit=2 * candidates,
         with_payload=True,
     )
-    return _sorted(response.points)
+    return _sorted(response.points)[:k]
 
 
 def _require_collection(client: QdrantClient, collection: str) -> None:
