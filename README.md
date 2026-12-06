@@ -163,6 +163,18 @@ Plik `data/raw/manifest.json` definiuje metadane każdego podręcznika (`system`
    - Czyta drzewo zakładek PDF (`read_outline`), a dla książek bez zakładek (SW5e) parsuje tekst spisu treści (`parse_toc`) z zachowaniem wcięć.
    - Usuwa żywą paginę i wykrywa wydrukowany numer strony (`page_label`), korygując przesunięcie numeracji (np. w *Mythras 2E* wydrukowana strona = fizyczna − 1).
    - Wykrywa zaklęcia (`spell`), moce (`power`) i stat blocki potworów (`monster`), tworząc dokładne `source_ids`, np. `DMBasicRulesv.pdf#monsters-a-z/owlbear`.
+    - **Chunking entry-level**: klucz `entry_anchors` w manifeście wymienia podrozdziały, które mają być
+      osobnymi wpisami (rasy, klasy, sekcje sprzętu, odpoczynek, zasady walki). Chunker szuka dokładnie
+      tej nazwy jako osobnej linii w oknie sekcji nadrzędnej i tworzy identyfikatory typu
+      `PlayerDnDBasicRules.pdf#chapter-2-races/elf` – pytanie o konkretną rasę albo krótki odpoczynek
+      trafia we wpis, a nie w cały rozdział. Anchorzy są danymi w manifeście, nie heurystyką w kodzie,
+      więc łatwo je sprawdzić i dopasować do innego podręcznika. Długi wpis (np. `Elf` z rozdziału 2)
+      jest dzielony rekurencyjnie, ale wszystkie jego chunki mają ten sam `source_id` wpisu.
+     - Trzeci element anchora (`["Dwarf Traits", "race", "dwarf"]`) przypisuje blok do istniejącego
+       wpisu. Potrzebny, gdy treść jednego wpisu jest w PDF rozrzucona: w *Player's Basic Rules* blok
+       `Dwarf Traits` (`Speed`, `Darkvision`, `Stonecunning`) stoi w wyciągniętym tekście **za**
+       nagłówkiem `Elf`, więc bez aliasu trafiłby do wpisu `elf`, a pytanie o prędkość krasnoluda
+       nie miałoby czego szukać.
    - W strategii `structure` każdy chunk otrzymuje nagłówek kontekstowy (`Książka › Rozdział › Sekcja › Wpis`) i limit `1.5 × CHUNK_SIZE`, dzięki czemu stat blocki i opisy zaklęć nie są cięte w połowie.
 
 ## Konfiguracja (.env)
@@ -206,14 +218,15 @@ Złoty zbiór `eval/golden_rpg.jsonl` zawiera pytania przekrojowe dla wszystkich
 
 - `source_ids` – identyfikatory chunków (wpis zaklęcia/potwora/mocy albo sekcja, gdy chunker nie dzieli rozdziału na wpisy),
 - `section_ids` – `section_id` chunka; używane przez `--level section`,
-- `entry_ids` – zachowane oryginalne, bardziej szczegółowe identyfikatory (np. `chapter-2-races/elf`) dla pytań, w których chunker produkuje tylko sekcję; po dodaniu chunkingu entry-level można je przywrócić,
+- `entry_ids` – identyfikatory wpisów entry-level (`chapter-2-races/elf`, `chapter-8-adventuring/short-rest`), które chunker produkuje z anchorów manifestu (`entry_anchors`); `--level entry` mierzy retrieval właśnie na nich,
 - `quotes` – fragment chunka będący dowodem dla danego `source_id` (generowany z indeksu, do weryfikacji),
-- `needs_review` + `review_note` – pytania, w których etykieta wymagała korekty (np. zła nazwa rozdziału albo brak wpisu w chunkerze). Przegląd ręczny zakończony 2026-12-05: wszystkie flagi zamknięte (grupy spłaszczenia/mapowania zaakceptowane zbiorczo), poprawione odpowiedzi wzorcowe rpg103 (w PHB nie ma reguły o dodatkowym koszcie mocy przeciwnej strony) i rpg113 (moc to `Choke`, efekt `restrained`, nie „Force Choke”/grappled).
+- `needs_review` – flaga pytania, którego etykieta wymagała korekty (np. zła nazwa rozdziału albo brak wpisu w chunkerze). Przegląd ręczny zakończony 2026-12-05: wszystkie flagi zamknięte (grupy spłaszczenia/mapowania zaakceptowane zbiorczo), poprawione odpowiedzi wzorcowe rpg103 (w PHB nie ma reguły o dodatkowym koszcie mocy przeciwnej strony) i rpg113 (moc to `Choke`, efekt `restrained`, nie „Force Choke”/grappled). Uzasadnienie każdej zmiany jest w `eval/golden_audit.md`, nie w złotym zbiorze.
 
 ```bash
 make eval-rpg                        # porównanie rpg_structure vs rpg_fixed (poziom source i section)
 make eval-rpg ARGS=--generate        # + ocena wygenerowanych odpowiedzi, odmów i cytowań
 make eval ARGS="--rerank --system-filter"       # pojedyncze techniki na tych samych danych
+make eval ARGS="--level entry"                      # retrieval na poziomie wpisów (rasy, klasy, broń, odpoczynek)
 make eval ARGS="--tags dnd"                     # tylko pytania o D&D (tag z golden)
 make eval ARGS="--filter system=D&D 5e"         # ręczny filtr metadanych
 ```
@@ -273,35 +286,53 @@ uruchom `make eval-rpg` i porównaj wyniki w `eval/results/`:
 | query rewriting (`--rewrite`) | `rewrite_query()`, `rewrite.py` | tłumaczenie polskich pytań gracza na angielskie terminy z podręczników; szukanie oryginałem i wersją przepisaną, fuzja RRF |
 | metadata filtering (`--filter`) | `build_filter()` | równość, listy (`MatchAny`) i zakresy (`Range`/`DatetimeRange`) po payloadzie |
 
-### Wyniki na złotym zbiorze RPG (120 pytań, poziom section)
+### Wyniki na złotym zbiorze RPG (120 pytań, kolekcja `rpg_structure`)
 
 Pełne przebiegi: `eval/results/comparison.md` (skrypt `scripts/compare_results.py`).
+Kolekcja `rpg_structure` to chunking strukturalny sfinalizowany 2026-12-06: outline + wpisy
+entry-level z anchorów manifestu, łącznie z aliasami (`Dwarf Traits` → wpis `dwarf`).
+3309 chunków z 4 podręczników.
 
-| wariant | R@1 | R@3 | R@5 | MRR | foreign@5 | ret[s]/pyt. |
-|------|-----|-----|-----|-----|-----------|-------------|
-| baza (dense) | 0,48 | 0,69 | 0,74 | 0,60 | 0,25 | 2,2 |
-| hybrid | 0,48 | 0,61 | 0,75 | 0,59 | 0,23 | 2,3 |
-| rerank | 0,56 | 0,74 | 0,77 | 0,68 | 0,16 | 11,5 |
-| rewrite | 0,54 | 0,69 | 0,74 | 0,64 | 0,23 | 6,8 |
-| **filtr systemu** | **0,57** | 0,72 | 0,76 | 0,67 | **0,09** | **2,2** |
-| filtr + rerank | 0,56 | **0,74** | **0,78** | **0,68** | 0,10 | 6,3 |
+| poziom | wariant | R@1 | R@3 | R@5 | MRR | foreign@5 | ret[s]/pyt. |
+|---|---|---|---|---|---|---|---|
+| `entry` | baza (dense) | 0,48 | 0,69 | 0,76 | 0,61 | 0,25 | 2,2 |
+| `entry` | hybrid | 0,50 | 0,65 | 0,77 | 0,61 | 0,22 | 2,2 |
+| `entry` | **filtr systemu** | **0,54** | **0,74** | **0,81** | **0,67** | **0,07** | **2,2** |
+| `section` | baza (dense) | 0,53 | 0,73 | 0,79 | 0,66 | 0,25 | 2,2 |
+| `section` | hybrid | 0,54 | 0,70 | 0,82 | 0,65 | 0,22 | 2,2 |
+| `section` | filtr systemu | 0,61 | 0,78 | 0,83 | 0,72 | 0,07 | 2,2 |
+| `source` | baza (dense) | 0,53 | 0,73 | 0,79 | 0,66 | 0,25 | 2,2 |
+| `source` | filtr systemu | 0,61 | 0,78 | 0,84 | 0,73 | 0,07 | 2,2 |
 
-- **filtr systemu to najlepszy stosunek zysku do kosztu**: R@1 0,48→0,57, foreign@5 0,25→0,09,
-  18 pytań poprawionych, **zero pogorszonych**, cena zero (filtr w zapytaniu do Qdranta);
-- rerank dokłada najwięcej do recall (R@3/R@5) spośród pojedynczych technik, ale kosztem
-  ~11 s/pytanie; w połączeniu z filtrem systemu nie bije samego filtra na MRR (0,68 vs 0,67)
-  przy 3× dłuższym retrievalu;
-- hybrid i rewrite osobno nie podnoszą recall ponad bazę – pomagają głównie w MRR (rewrite);
-- po korekcie etykiet baza (dense) wzrosła z 0,34 do 0,48 R@1 – spora część „zysku filtra"
-  w starym pomiarze (0,34→0,43) była w rzeczywistości błędami złotych `source_ids`;
-- generacja na filtrze systemu (`--generate`): model poprawnie odpowiada/odmawia w 91% pytań,
-  cytat z oczekiwanego źródła pada w 68% pytań ze źródłem (`odm.`/`cyt.` w `eval`).
+Warianty z rerankera na tej kolekcji nie zostały przeliczone po aliasach; pomiar z 2026-12-06
+na chunkingu entry-level przed aliasami (`rpg_entries`, poziom `entry`): dense 0,47/0,74/0,60,
+rerank 0,59/0,80/0,69 (7,1 s/pytanie), rewrite 0,52/0,78/0,65.
+
+Wnioski z tego pomiaru:
+
+- **filtr systemu nadal jest najlepszym stosunkiem zysku do kosztu** i działa na każdym poziomie:
+  na `entry` R@1 0,48→0,54, R@5 0,76→0,81, foreign@5 0,25→0,07, 17 pytań poprawionych,
+  **zero pogorszonych**;
+- **trzy poziomy tego samego korpusu dają trzy różne odpowiedzi**: te same chunki, tylko inne
+  oczekiwane identyfikatory – `entry` 0,76 R@5, `section` 0,79, `source` 0,79 (dense). Różnica to
+  kary za trafienie „prawie dobry” wpisu, nie gorszy retrieval: przy filtrze `entry` 0,81 vs
+  `source` 0,84;
+- aliasy anchorów nie przestawiają całej macierzy (+0,01 R@5 i MRR na `entry`), ale naprawiają
+  konkretne pytania: `rpg26` (prędkość krasnoluda) 0,0 → 1,0 R@1, wpis `chapter-2-races/dwarf`
+  dostał `Speed`, `Darkvision` i `Stonecunning`. Pogorszonych pytań nie ma;
+- rerank i filtr systemu to inne narzędzia: filtr usuwa konkurencję między systemami
+  (foreign@5 0,25→0,07), rerank naprawia kolejność wewnątrz systemu (największy skok R@1).
+  Najlepszy pojedynczy wynik MRR w całym pomiarze: filtr systemu na `source`/`section` 0,72–0,73;
+- tabela i listy (ceny ekwipunku, `Example Careers by Cultural Background`, statystyki potworów
+  w `creatures/creatures`) to najsłabszy fragment entry-level – 10 z 11 pudłów entry-level
+  to pytania o tabele albo fakty przeniesione przez układ dwukolumnowy (`Holy Water` w chunku
+  `ammunition`), opisane w `eval/golden_audit.md`.
 
 ### Co dalej
 
-- chunking entry-level dla ras/klas/broni/odpoczynku,
 - contextual headers i sąsiednie chunki w retrievalu,
 - budżet kontekstu i kolejność fragmentów („lost in the middle”),
+- osobne traktowanie tabel w chunkingu (wiersz tabeli jako osobny chunk z nagłówkiem kolumn),
 - `citation_precision` i opcjonalny LLM-as-judge.
 
 ## Struktura repozytorium

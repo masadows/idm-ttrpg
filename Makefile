@@ -55,14 +55,18 @@ agent: ## agent z tool callingiem (interaktywnie albo Q="...")
 eval: ## recall@k i MRR na złotym zbiorze (ARGS=--generate ocenia też odpowiedzi)
 	uv run rag eval $(ARGS)
 
-eval-rpg: ## porównuje chunking strukturalny (rpg_structure) i fixed (rpg_fixed) na $(GOLDEN) ARGS="--generate --hybrid"
+eval-rpg: ## porównuje chunking strukturalny (rpg_structure, z wpisami entry-level) i fixed (rpg_fixed) na $(GOLDEN) ARGS="--generate --hybrid"
 	uv run rag eval --golden $(GOLDEN) --collection rpg_structure $(ARGS)
 	uv run rag eval --golden $(GOLDEN) --collection rpg_fixed $(ARGS)
 	uv run rag eval --golden $(GOLDEN) --collection rpg_structure --level section $(ARGS)
 	uv run rag eval --golden $(GOLDEN) --collection rpg_fixed --level section $(ARGS)
+	uv run rag eval --golden $(GOLDEN) --collection rpg_structure --level entry $(ARGS)
 
 dashboard: ## generuje docs/eval_dashboard.html z eval/results/*.json (ARGS="--run etykieta=glob")
 	uv run python scripts/build_dashboard.py $(ARGS)
+
+compare: ## macierz metryk z eval/results/*.json (ARGS="--run etykieta=glob --run ...")
+	uv run python scripts/compare_results.py $(ARGS)
 
 reset-cache: ## wykryj tryb structured output od nowa (np. po aktualizacji Ollamy)
 	uv run rag reset-cache

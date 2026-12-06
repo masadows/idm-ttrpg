@@ -20,7 +20,7 @@ from rag.chunking import Block, Chunk, chunk_blocks
 from rag.config import Settings
 from rag.embeddings import embed_documents, embed_sparse_documents
 from rag.normalize import basic_clean, join_split_words, word_counts
-from rag.rpg import chunk_rpg, parse_toc, read_outline
+from rag.rpg import Anchor, chunk_rpg, parse_toc, read_outline
 from rag.store import ensure_collection, get_client, upsert_chunks
 
 log = logging.getLogger(__name__)
@@ -154,12 +154,50 @@ def load_document(path: Path, entry: dict[str, Any]) -> list[Block]:
     return load_file(path)
 
 
+def entry_anchors_for(entry: dict[str, Any]) -> dict[str, tuple[Anchor, ...]]:
+    """`entry_anchors` z manifestu → `ścieżka sekcji → wpisy` dla `rpg.chunk_rpg`.
+
+    Format w manifest.json: `"entry_anchors": {"chapter-2-races": [["Elf", "race"]]}`.
+    Nazwy muszą być dokładnie takie jak w tekście podręcznika (wielkość liter bez
+    znaczenia) – dzięki nim chunk dostaje `source_ids` typu `plik.pdf#rozdzial/elf`.
+
+    Trzeci element pary to identyfikator wpisu: `["Dwarf Traits", "race", "dwarf"]`
+    oznacza, że blok `Dwarf Traits` należy do wpisu `dwarf`, choć jego nagłówek
+    stoi w tekście za nagłówkiem `Elf`.
+    """
+    raw = entry.get("entry_anchors") or {}
+    if not isinstance(raw, dict):
+        raise ValueError(
+            "entry_anchors w manifeście musi być obiektem: sekcja → lista par [tytuł, rodzaj]"
+        )
+    anchors: dict[str, tuple[Anchor, ...]] = {}
+    for section_path, items in raw.items():
+        parsed: list[Anchor] = []
+        for item in items or []:
+            if not isinstance(item, list | tuple) or len(item) not in (2, 3):
+                raise ValueError(
+                    f"entry_anchors[{section_path}] – element musi być parą [tytuł, rodzaj] "
+                    f'lub trójką [tytuł, rodzaj, identyfikator wpisu], np. ["Elf", "race"]'
+                )
+            parsed.append(
+                Anchor(
+                    parent=str(section_path),
+                    title=str(item[0]),
+                    kind=str(item[1]),
+                    entry=str(item[2]) if len(item) == 3 else None,
+                )
+            )
+        anchors[str(section_path)] = tuple(parsed)
+    return anchors
+
+
 def chunk_rpg_document(
     path: Path,
     raw_blocks: list[Block],
     meta: dict[str, Any],
     strategy: str,
     settings: Settings,
+    anchors: dict[str, tuple[Anchor, ...]] | None = None,
 ) -> list[Chunk]:
     """Podręcznik RPG: najpierw outline/spis treści, potem normalizacja i chunking."""
     outline = []
@@ -178,6 +216,7 @@ def chunk_rpg_document(
         size=settings.chunk_size,
         overlap=settings.chunk_overlap,
         outline=outline,
+        anchors=anchors,
     )
 
 
@@ -189,7 +228,9 @@ def build_chunks(paths: list[Path], settings: Settings, strategy: str | None = N
         meta, entry = document_metadata(path)
         raw_blocks = load_document(path, entry)
         if meta.get("doc_type") == "rpg":
-            file_chunks = chunk_rpg_document(path, raw_blocks, meta, strategy, settings)
+            file_chunks = chunk_rpg_document(
+                path, raw_blocks, meta, strategy, settings, entry_anchors_for(entry)
+            )
             blocks_count = len(raw_blocks)
         else:
             blocks = normalize_blocks(raw_blocks)

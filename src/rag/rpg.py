@@ -41,17 +41,32 @@ class Section:
     kind: str = "section"
 
 
+@dataclass(frozen=True)
+class Anchor:
+    """Podrozdział podręcznika, który ma być osobnym wpisem (chunking entry-level)."""
+
+    parent: str
+    title: str
+    kind: str  # "race" | "class" | "equipment" | "rest" | "rule" ...
+    entry: str | None = None  # identyfikator wpisu, jeśli różny od sluga tytułu
+
+    @property
+    def path(self) -> str:
+        return f"{self.parent}/{self.entry or _slug(self.title)}"
+
+
 @dataclass
 class Entry:
     """Wpis w sekcji: zaklęcie, stat block potwora albo inny wyróżniony fragment."""
 
     title: str
-    kind: str  # "spell" | "power" | "monster"
+    kind: str  # "spell" | "power" | "monster" | "skill" | rodzaj anchora
     start: int
     end: int
     page: int
     page_label: str
     path: str  # np. chapter-11-spells/fireball
+    declared: str | None = None  # anchor: ścieżka sekcji z manifestu (do nagłówka chunka)
 
 
 @dataclass
@@ -64,6 +79,7 @@ class RpgDoc:
     page_labels: list[str] = field(default_factory=list)
     sections: list[Section] = field(default_factory=list)
     entries: list[Entry] = field(default_factory=list)
+    anchors: dict[str, tuple[Anchor, ...]] = field(default_factory=dict)
 
     def page_at(self, offset: int) -> tuple[int, str]:
         """Strona fizyczna i numer wydrukowany dla danego offsetu w tekście."""
@@ -71,6 +87,12 @@ class RpgDoc:
             return 0, ""
         index = max(0, bisect.bisect_right(self.page_starts, offset) - 1)
         return self.pages[index], self.page_labels[index]
+
+    def section_by_path(self, path: str | None) -> Section | None:
+        """Sekcja o danej ścieżce (anchor wie, do której sekcji należy, choć leży w innej)."""
+        if not path:
+            return None
+        return next((section for section in self.sections if section.path == path), None)
 
 
 # --------------------------------------------------------------------------- spis treści
@@ -214,13 +236,19 @@ def _clean_page(text: str, physical_page: int, repeated: set[str]) -> tuple[str,
     return "\n".join(kept).strip(), label
 
 
-def build_stream(blocks: list[Block], outline: list[OutlineEntry], source: str) -> RpgDoc:
+def build_stream(
+    blocks: list[Block],
+    outline: list[OutlineEntry],
+    source: str,
+    anchors: dict[str, tuple[Anchor, ...]] | None = None,
+) -> RpgDoc:
     """Skleja strony w jeden tekst, usuwa paginę i wyznacza sekcje z outline.
 
     Args:
         blocks: strony PDF po normalizacji (metadata zawiera `page`).
         outline: wynik `read_outline` albo `parse_toc`; pusta lista = podział po stronach.
         source: nazwa pliku (do budowy `source_ids` w chunkach).
+        anchors: `ścieżka sekcji → wpisy` z manifestu (chunking entry-level).
     """
     by_page: dict[int, str] = {}
     for block in blocks:
@@ -260,6 +288,7 @@ def build_stream(blocks: list[Block], outline: list[OutlineEntry], source: str) 
         page_labels=page_labels,
     )
     doc.sections = _sections_from_outline(doc, outline, source)
+    doc.anchors = anchors or {}
     doc.entries = _collect_entries(doc)
     return doc
 
@@ -357,10 +386,107 @@ _MONSTER = re.compile(
     r"Armor Class \d+",
     re.MULTILINE,
 )
+# Mythras: „Conceal (DEX+POW)” – nazwa umiejętności z atrybutami w nawiasie.
+# W tabeli umiejętności te same nazwy pojawiają się bez nawiasów, więc ich nie łapiemy.
+_SKILL = re.compile(
+    r"^(?P<title>[A-Z][A-Za-z'’\- ]{2,40}) \([A-Z]{3}( ?x2)?(?: ?\+ ?[A-Z]{3}( ?x2)?)?\)$",
+    re.MULTILINE,
+)
 
 
-def _find_entries(doc: RpgDoc, section: Section) -> list[Entry]:
-    """Znajduje zaklęcia/moce i stat blocki w sekcji; reszta zostaje zwykłym tekstem."""
+def _line_offsets(text: str) -> list[tuple[int, str]]:
+    """Offset każdej linii tekstu – anchorzy-localizujemy po offsetach, nie po numerze linii."""
+    offsets: list[tuple[int, str]] = []
+    offset = 0
+    for line in text.split("\n"):
+        offsets.append((offset, line))
+        offset += len(line) + 1
+    return offsets
+
+
+def _heading_quality(lines: list[str], index: int) -> int:
+    """Czy linia wygląda na nagłówek podrozdziału, a nie na wiersz tabeli?
+
+    Po nagłówku zwykle zaczyna się akapit (długi następny wiersz), a przed nim
+    kończy się poprzedni akapit. Wiersz tabeli („Strength” obok „Athletics”)
+    spełnia tylko część warunków, więc przegrywa z prawdziwym nagłówkiem.
+    """
+    following = lines[index + 1].strip() if index + 1 < len(lines) else ""
+    preceding = lines[index - 1].strip() if index > 0 else ""
+    score = 0
+    if len(following.split()) >= 4:
+        score += 2
+    if not preceding or preceding.endswith((".", "?", "!", "”", ")")):
+        score += 1
+    return score
+
+
+def _anchor_window(doc: RpgDoc, parent: str) -> tuple[int, int]:
+    """Zakres tekstu, w którym szukamy nagłówka anchora.
+
+    Okno obejmuje sekcję nadrzędną (ze wszystkimi podsekcjami) oraz sekcję
+    bezpośrednio przed nią – outline bywa przesunięty, więc nagłówek potrafi
+    fizycznie leżeć w ogonie poprzedniej sekcji (`Coinage` z rozdziału 5 jest
+    w spanie rozdziału 4). Bez okna `Weapons` z rozdziału 1 wygrałoby z tym
+    z rozdziału 5.
+    """
+    subtree = [s for s in doc.sections if s.path == parent or s.path.startswith(f"{parent}/")]
+    if not subtree:
+        return 0, len(doc.text)
+    first = min(subtree, key=lambda section: section.start)
+    earlier = [s for s in doc.sections if s.end <= first.start]
+    start = max((s.start for s in earlier), default=first.start)
+    return start, max(s.end for s in subtree)
+
+
+def _find_anchors(doc: RpgDoc) -> list[tuple[int, str, str, str, str]]:
+    """Wpisy z anchorów manifestu: linie będące dokładną nazwą podrozdziału.
+
+    Nazwę szukamy w oknie sekcji nadrzędnej (wielkość liter bez znaczenia), bo
+    granice sekcji z outline bywają przesunięte o akapit. Z wielu wystąpień
+    wybieramy to, który najbardziej wygląda na nagłówek, a przy remisie –
+    najbliższy startowi sekcji nadrzędnej (ta sama nazwa bywa powtórzona w
+    spisie treści, tabeli albo streszczeniu rozdziału).
+
+    Zwraca (start, tytuł, rodzaj, ścieżka wpisu, ścieżka sekcji nadrzędnej).
+    """
+    if not doc.anchors:
+        return []
+    positions = _line_offsets(doc.text)
+    lines = [line for _, line in positions]
+    occurrences: dict[str, list[int]] = {}
+    for index, line in enumerate(lines):
+        occurrences.setdefault(line.strip().casefold(), []).append(index)
+    section_start = {section.path: section.start for section in doc.sections}
+
+    found: list[tuple[int, str, str, str, str]] = []
+    for parent, anchors in doc.anchors.items():
+        window_start, window_end = _anchor_window(doc, parent)
+        parent_start = section_start.get(parent, window_start)
+        for anchor in anchors:
+            candidates = [
+                index
+                for index in occurrences.get(anchor.title.casefold(), [])
+                if window_start <= positions[index][0] < window_end
+            ]
+            if not candidates:
+                continue
+            best = max(
+                candidates,
+                key=lambda index: (
+                    _heading_quality(lines, index),
+                    -abs(positions[index][0] - parent_start),
+                ),
+            )
+            found.append((positions[best][0], anchor.title, anchor.kind, anchor.path, parent))
+    return found
+
+
+def _find_entries(doc: RpgDoc, section: Section) -> list[tuple[int, str, str, str]]:
+    """Kandydaci na wpisy w sekcji: zaklęcia/moce, stat blocki i umiejętności.
+
+    Zwraca (start, tytuł, rodzaj, ścieżka wpisu) – spany zamyka `_collect_entries`.
+    """
     body = doc.text[section.start : section.end]
     found: list[tuple[int, str, str]] = []  # (offset w body, tytuł, rodzaj)
     for match in _SPELL.finditer(body):
@@ -369,20 +495,40 @@ def _find_entries(doc: RpgDoc, section: Section) -> list[Entry]:
     if not found:
         for match in _MONSTER.finditer(body):
             found.append((match.start(), match.group("title").strip(), "monster"))
+        for match in _SKILL.finditer(body):
+            found.append((match.start(), match.group("title").strip(), "skill"))
+    return [
+        (section.start + offset, title, kind, f"{section.path}/{_slug(title)}")
+        for offset, title, kind in found
+    ]
 
-    found.sort()
+
+def _collect_entries(doc: RpgDoc) -> list[Entry]:
+    """Wpisy z całego dokumentu – używane też przez `span_chunks` do mapowania source_ids.
+
+    Wpisy z anchorów (chunking entry-level) dołączamy do wpisów z regexów,
+    więc granica wpisu to następny recognizowany nagłówek albo początek
+    kolejnej sekcji – chunki nigdy na sobie nie leżą.
+    """
+    raw: list[tuple[int, str, str, str, str | None]] = []
+    for section in doc.sections:
+        raw += [
+            (start, title, kind, path, None)
+            for start, title, kind, path in _find_entries(doc, section)
+        ]
+    raw += _find_anchors(doc)
+    raw.sort(key=lambda item: item[0])
+
     entries: list[Entry] = []
-    used_starts: set[int] = set()
-    for index, (offset, title, kind) in enumerate(found):
-        if offset in used_starts:
+    for index, (start, title, kind, path, parent) in enumerate(raw):
+        section = next((s for s in doc.sections if s.start <= start < s.end), None)
+        if section is None:
             continue
-        used_starts.add(offset)
-        next_offset = found[index + 1][0] if index + 1 < len(found) else len(body)
-        start = section.start + offset
-        end = section.start + next_offset
+        next_start = raw[index + 1][0] if index + 1 < len(raw) else section.end
+        end = min(next_start, section.end)
         if end - start < 40:
             continue
-        page, label = doc.page_at(start)
+        page, page_label = doc.page_at(start)
         entries.append(
             Entry(
                 title=title,
@@ -390,20 +536,11 @@ def _find_entries(doc: RpgDoc, section: Section) -> list[Entry]:
                 start=start,
                 end=end,
                 page=page,
-                page_label=label,
-                path=f"{section.path}/{_slug(title)}",
+                page_label=page_label,
+                path=path,
+                declared=parent,
             )
         )
-    for i, entry in enumerate(entries):
-        entry.end = entries[i + 1].start if i + 1 < len(entries) else section.end
-    return entries
-
-
-def _collect_entries(doc: RpgDoc) -> list[Entry]:
-    """Wpisy ze wszystkich sekcji – używane też przez `span_chunks` do mapowania source_ids."""
-    entries: list[Entry] = []
-    for section in doc.sections:
-        entries += _find_entries(doc, section)
     return entries
 
 
@@ -495,12 +632,15 @@ def structure_chunks(doc: RpgDoc, meta: dict[str, Any], size: int) -> list[Chunk
             body = _strip_heading(doc.text[entry.start : entry.end], entry.title)
             if len(body.strip()) < 20:
                 continue
-            ids = [f"{source}#{entry.path}", section_id]
+            # Anchor z manifestu wie, do której sekcji należy (nagłówki bywają poza
+            # granicą sekcji z outline) – metadane chunka bioremy z tej sekcji.
+            owner = doc.section_by_path(entry.declared) or section
+            ids = [f"{source}#{entry.path}", f"{source}#{owner.path}"]
             chunks += _make_chunks(
                 doc,
                 meta,
                 body,
-                section,
+                owner,
                 entry,
                 ids,
                 entry.start,
@@ -615,9 +755,10 @@ def chunk_rpg(
     size: int,
     overlap: int,
     outline: list[OutlineEntry] | None = None,
+    anchors: dict[str, tuple[Anchor, ...]] | None = None,
 ) -> list[Chunk]:
     """Punkt wejścia dla `ingest`: normalizowane bloki → chunki z metadanymi RPG."""
-    doc = build_stream(blocks, outline or [], str(meta["source"]))
+    doc = build_stream(blocks, outline or [], str(meta["source"]), anchors)
     if not doc.text:
         return []
     if strategy == "structure":

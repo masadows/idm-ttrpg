@@ -27,17 +27,19 @@ from datetime import datetime
 from pathlib import Path
 
 DEFAULT_RUNS: list[tuple[str, list[str]]] = [
-    ("baza", ["*_section_dense.json", "*_dense.json"]),
-    ("hybrid", ["*_section_hybrid.json", "*_hybrid.json"]),
-    ("rerank", ["*_section_rerank.json", "*_rerank.json"]),
-    ("filtr systemu", ["*_section_system_filter.json", "*_system_filter.json"]),
-    ("rewrite", ["*_section_rewrite.json", "*_rewrite.json"]),
-    ("rewrite+filtr", ["*_section_rewrite+system_filter.json", "*_rewrite+system_filter.json"]),
+    ("entry baza", ["*_entry_dense.json"]),
+    ("entry hybrid", ["*_entry_hybrid.json"]),
+    ("entry filtr", ["*_entry_system_filter.json"]),
+    ("entry rerank", ["*_entry_rerank.json"]),
+    ("section baza", ["*_section_dense.json"]),
+    ("section hybrid", ["*_section_hybrid.json"]),
+    ("section filtr", ["*_section_system_filter.json"]),
+    ("section rerank", ["*_section_rerank.json"]),
+    ("section rewrite", ["*_section_rewrite.json"]),
     (
         "filtr+rerank",
         ["*_section_system_filter+rerank.json", "*_system_filter+rerank.json"],
     ),
-    ("filtr+hybrid", ["*_section_hybrid+system_filter.json", "*_hybrid+system_filter.json"]),
 ]
 DEFAULT_GEN: list[tuple[str, list[str]]] = [
     ("baza", ["*_section_dense_*.json", "*_dense_*.json"]),
@@ -418,7 +420,7 @@ function render() {
   writeHash();
 }
 
-function expected(q) { return new Set([...q.source_ids, ...q.section_ids]); }
+function expected(q) { return new Set([...q.source_ids, ...q.section_ids, ...(q.entry_ids || [])]); }
 
 function retrieved(q, run) {
   const row = run.rows[q.id] || {};
@@ -443,8 +445,8 @@ function detail(q) {
     h += `<div class="src"><span class="sid">${esc(sid)}</span>` +
          (quote ? `<div class="quote">„${esc(quote)}”</div>` : '<div class="rw">brak cytatu</div>') + '</div>';
   }
-  if (q.section_ids.length) h += `<div class="rw">section_ids: ${q.section_ids.map(esc).join(', ')}</div>`;
-  if (q.entry_ids.length) h += `<div class="rw">entry_ids (zachowane oryginały): ${q.entry_ids.map(esc).join(', ')}</div>`;
+  if (q.section_ids.length) h += `<div class="rw">section_ids (poziom <code>--level section</code>): ${q.section_ids.map(esc).join(', ')}</div>`;
+  if (q.entry_ids.length) h += `<div class="rw">entry_ids (poziom <code>--level entry</code>): ${q.entry_ids.map(esc).join(', ')}</div>`;
   h += `<h3>Odpowiedź wzorcowa</h3><div>${esc(q.answer)}</div>`;
 
   h += '<h3>Metryki we wszystkich wariantach</h3><div class="scroll"><table><tr><th>Wariant</th><th class="num">R@1</th><th class="num">R@3</th><th class="num">R@5</th><th class="num">MRR</th><th class="num">foreign@5</th><th class="num hide-sm">ctx</th><th class="num hide-sm">czas</th></tr>';
@@ -463,7 +465,9 @@ function detail(q) {
   });
   h += '</table></div>';
 
-  h += '<h3>Top-5 zapisane przez eval</h3>';
+  h += '<h3>Top-5 zapisane przez eval</h3>' +
+       '<div class="rw">na zielono: chunk, który ma któryś ze złotych identyfikatorów pytania '
+       '(<code>source_ids</code>, <code>section_ids</code> albo <code>entry_ids</code>).</div>';
   for (const i of [state.a, state.b]) {
     const r = D.runs[i];
     h += `<div class="rw"><b>${esc(r.label)}</b> (${esc(r.level)})</div>${retrieved(q, r)}`;

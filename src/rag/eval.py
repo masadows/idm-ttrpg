@@ -6,6 +6,10 @@ Format złotego zbioru (JSONL, jeden obiekt na linię):
 
 `source_ids` to identyfikatory źródeł niezależne od chunkingu (patrz `ingest.source_ids_for`
 oraz `rpg.py`). Pusta lista oznacza pytanie spoza dokumentów – oczekujemy, że model odmówi.
+Pola `section_ids` i `entry_ids` (opcjonalne) opisają tę samą odpowiedź w dwóch granulacjach:
+`section_ids` = sekcja spisu treści, `entry_ids` = wpis wewnątrz sekcji (np. rasy, klasy, bronie,
+odpoczynek). `rag eval --level section|entry` wybiera, której granulacji oczekuje od retrievalu.
+
 `tags` to kategorie pytań: średnie liczymy też per tag (`summary_by_tag`), żeby zobaczyć, który
 typ pytań psuje się albo poprawia po zmianie techniki. Inne pola (np. `quotes`, `system`) są
 dozwolone – trafiają do `GoldItem.extra` i nie przerywają wczytywania.
@@ -67,6 +71,9 @@ class GoldItem:
     tags: list[str] = field(default_factory=list)
     needs_review: bool = False
     section_ids: list[str] = field(default_factory=list)
+    entry_ids: list[str] = field(
+        default_factory=list
+    )  # granulacja entry-level (`.../rozdzial/elf`)
     extra: dict[str, Any] = field(default_factory=dict)  # pola spoza schematu (np. quotes)
 
 
@@ -129,10 +136,13 @@ def to_level(source_ids: list[str], level: str) -> list[str]:
     """Sprowadza identyfikatory do wybranej granulacji.
 
     `level="section"`: `plik.pdf#rozdzial/sekcja/fireball` → `plik.pdf#rozdzial/sekcja`.
-    Przydatne przy porównaniu chunkingu: duży chunk fixed-size „zahacza” o kilka wpisów naraz,
-    co na poziomie wpisów zawyża jego recall.
+    `level="source"` i `level="entry"` zostawiają identyfikatory bez zmian – entry-level
+    liczy więc trafienie tylko wtedy, gdy chunk jest tym wpisem (albo go zawiera).
+
+    Przykład: duży chunk fixed-size „zahacza” o kilka wpisów naraz, co na poziomie wpisów
+    zawyżałby jego recall – stąd `section` zwęża identyfikatory.
     """
-    if level == "source":
+    if level in ("source", "entry"):
         return list(dict.fromkeys(source_ids))
 
     def collapse(source_id: str) -> str:
@@ -148,6 +158,8 @@ def gold_ids(item: GoldItem, level: str = "source") -> list[str]:
     """Zwraca oczekiwane identyfikatory źródeł dla danego pytania, w wybranej granulacji."""
     if level == "section" and item.section_ids:
         return list(dict.fromkeys(item.section_ids))
+    if level == "entry":
+        return list(dict.fromkeys(item.entry_ids or item.source_ids))
     return to_level(item.source_ids, level)
 
 
@@ -230,6 +242,8 @@ def evaluate(
 
     Args:
         level: "source" – identyfikatory jak w złotym zbiorze (np. wpis `.../fireball`);
+            "entry" – granulacja wpisów (rasa, klasa, broń, odpoczynek): oczekiwane są
+            `entry_ids`, a chunk liczy się jako trafienie tylko gdy jest tym wpisem;
             "section" – porównanie na poziomie sekcji: używamy `section_id` z chunka
             i opcjonalnego pola `section_ids` w złotym zbiorze, a `to_level` jest fallbackiem.
         filters: ręczny filtr metadanych (`rag ask --filter`); techniki (np. filtr systemu)

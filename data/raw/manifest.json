@@ -10,6 +10,48 @@
       "language": "en",
       "label": "D&D 5e – Player's Basic Rules",
       "short": "PHB",
+      "entry_anchors": {
+        "chapter-2-races": [
+          ["Dwarf", "race"], ["Dwarf Names", "race", "dwarf"], ["Dwarf Traits", "race", "dwarf"],
+          ["Elf", "race"], ["Elf Names", "race", "elf"], ["Elf Traits", "race", "elf"],
+          ["Halfling", "race"], ["Halfling Names", "race", "halfling"], ["Halfling Traits", "race", "halfling"],
+          ["Human", "race"], ["Human Traits", "race", "human"], ["Variant Human Traits", "race", "human"]
+        ],
+        "chapter-3-classes": [["Cleric", "class"], ["Fighter", "class"], ["Rogue", "class"], ["Wizard", "class"]],
+        "chapter-5-equipment": [
+          ["Coinage", "equipment"], ["Starting Wealth by Class", "equipment"],
+          ["Adventuring Gear", "equipment"], ["Ammunition", "equipment"],
+          ["Armor and Shields", "equipment"], ["Getting Into and Out of Armor", "equipment"],
+          ["Tools", "equipment"], ["Weapons", "equipment"], ["Mounts and Vehicles", "equipment"],
+          ["Trade Goods", "equipment"], ["Lifestyle Expenses", "equipment"],
+          ["Food, Drink, and Lodging", "equipment"], ["Services", "equipment"], ["Trinkets", "equipment"]
+        ],
+        "chapter-7-using-ability-scores": [
+          ["Ability Checks", "rule"], ["Passive Checks", "rule"], ["Working Together", "rule"],
+          ["Lifting and Carrying", "rule"], ["Variant: Encumbrance", "rule"],
+          ["Strength", "rule"], ["Dexterity", "rule"], ["Constitution", "rule"],
+          ["Intelligence", "rule"], ["Wisdom", "rule"], ["Charisma", "rule"]
+        ],
+        "chapter-8-adventuring": [
+          ["Food and Water", "rest"], ["Resting", "rest"], ["Short Rest", "rest"], ["Long Rest", "rest"],
+          ["Vision and Light", "rule"], ["Between Adventures", "rule"], ["Downtime Activities", "rule"]
+        ],
+        "chapter-9-combat": [
+          ["Actions in Combat", "rule"], ["Making an Attack", "rule"], ["Cover", "rule"],
+          ["Unseen Attackers and Targets", "rule"], ["Ranged Attacks", "rule"],
+          ["Dropping to 0 Hit Points", "rule"], ["Death Saving Throws", "rule"],
+          ["The Order of Combat", "rule"], ["Surprise", "rule"], ["Initiative", "rule"],
+          ["Bonus Actions", "rule"], ["Opportunity Attacks", "rule"], ["Two-Weapon Fighting", "rule"],
+          ["Grappling", "rule"], ["Shoving a Creature", "rule"], ["Healing", "rule"],
+          ["Critical Hits", "rule"], ["Damage Types", "rule"], ["Temporary Hit Points", "rule"],
+          ["Mounted Combat", "rule"], ["Underwater Combat", "rule"]
+        ],
+        "chapter-10-spellcasting": [
+          ["Rituals", "rule"], ["Components", "rule"], ["Duration", "rule"], ["Casting Time", "rule"],
+          ["Casting a Spell", "rule"], ["Range", "rule"], ["The Schools of Magic", "rule"],
+          ["Combining Magical Effects", "rule"], ["The Weave of Magic", "rule"]
+        ]
+      },
       "sha256": "76bd7bca1700891ab68cba116669ce6691e76ad30e345bd299e76c9584f78914",
       "url": "https://media.wizards.com/2014/downloads/dnd/PlayerDnDBasicRules_v0.2_PrintFriendly.pdf"
     },
@@ -36,6 +78,20 @@
       "language": "en",
       "label": "Mythras 2E",
       "short": "Mythras",
+      "entry_anchors": {
+        "characters/attributes": [["Action Points", "rule"]],
+        "careers": [["Example Careers by Cultural Background", "rule"]],
+        "game-system": [
+          ["Asphyxiation", "rule"], ["Sample Poisons", "rule"],
+          ["Encumbrance Capacity", "rule"], ["Non Human Encumbrance", "rule"]
+        ],
+        "economics-equipment": [
+          ["Armour Penalty to Initiative", "rule"], ["Circumstance Modifiers", "rule"],
+          ["Task Rounds", "rule"], ["Enhancements", "rule"]
+        ],
+        "skills": [["Modifying Skills", "rule"]],
+        "skills/different-situations": [["Group Rolls", "rule"]]
+      },
       "sha256": "2b49fd1c2587af47d761bb4ab9816b5e7b918495221df3f89df34f77bac14b39",
       "url": "https://mega.nz/folder/feJz0CDC#b8V7C2yrMCiXropTmJV5ig/folder/rGQRRQoa"
     },
@@ -49,6 +105,14 @@
       "language": "en",
       "label": "Star Wars 5e – Player's Handbook",
       "short": "SW5e PHB",
+      "entry_anchors": {
+        "chapter-5-equipment": [["Weapon Properties", "equipment"]],
+        "chapter-9-combat": [
+          ["Actions in Combat", "rule"], ["Making an Attack", "rule"], ["Cover", "rule"],
+          ["Ranged Attacks in Close Combat", "rule"], ["Unseen Attackers and Targets", "rule"],
+          ["Death Saving Throws", "rule"], ["Resting", "rest"]
+        ]
+      },
       "sha256": "65947cbd8ed6eff45ce520196c62b9ec01705fcb86586818c04330d9e2004e53",
       "url": "https://drive.google.com/file/d/1JINdHzbcb4kv5QrDnirHbZXV-ZEjIaEk/view"
     }

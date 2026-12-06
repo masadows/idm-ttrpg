@@ -498,9 +498,9 @@ def build_parser() -> argparse.ArgumentParser:
     p.add_argument("--generate", action="store_true", help="oceniaj też odpowiedzi (wolniej)")
     p.add_argument(
         "--level",
-        choices=("source", "section"),
+        choices=("source", "section", "entry"),
         default="source",
-        help="granulacja source_ids: jak w złotym zbiorze albo na poziomie sekcji",
+        help="granulacja source_ids: jak w złotym zbiorze, na poziomie sekcji albo wpisów (entry)",
     )
     p.add_argument("--collection")
     p.add_argument(

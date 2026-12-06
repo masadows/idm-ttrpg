@@ -2,6 +2,7 @@
 
 from rag.chunking import Block
 from rag.rpg import (
+    Anchor,
     OutlineEntry,
     build_stream,
     chunk_rpg,
@@ -109,6 +110,127 @@ def test_span_chunks_falls_back_to_page_id_for_tiny_fragment():
 def test_citation_uses_short_label_and_printed_page():
     assert citation({"short_label": "PHB", "page_label": "82", "page": 84}) == "PHB, s. 82"
     assert citation({"source": "x.pdf", "page": 3}) == "x.pdf, s. 3"
+
+
+def test_declared_anchor_becomes_entry_level_chunk():
+    pages = [
+        Block(
+            "1\nResting\nResting is downtime that lets a character recover.\n"
+            "Short Rest\nA short rest is a period of downtime of at least 1 hour.\n"
+            "Long Rest\nA long rest is a period of extended downtime of at least 8 hours.",
+            {"source": "test.pdf", "page": 1},
+        )
+    ]
+    outline = [OutlineEntry(level=0, title="Resting", page=1)]
+    anchors = {
+        "resting": (
+            Anchor(parent="resting", title="Short Rest", kind="rest"),
+            Anchor(parent="resting", title="Long Rest", kind="rest"),
+        )
+    }
+    doc = build_stream(pages, outline, "test.pdf", anchors)
+    assert [(e.title, e.kind) for e in doc.entries] == [
+        ("Short Rest", "rest"),
+        ("Long Rest", "rest"),
+    ]
+
+    chunks = structure_chunks(doc, META, size=1000)
+    by_entry = {c.metadata["entry"]: c for c in chunks if c.metadata.get("entry")}
+    assert set(by_entry) == {"Short Rest", "Long Rest"}
+    assert by_entry["Short Rest"].metadata["source_ids"][0] == "test.pdf#resting/short-rest"
+    assert by_entry["Long Rest"].metadata["content_type"] == "rest"
+    assert by_entry["Long Rest"].metadata["section_id"] == "test.pdf#resting"
+    # Wstęp sekcji nadrzędnej zostaje osobnym chunkiem sekcji.
+    sections = [c for c in chunks if c.metadata["content_type"] == "section"]
+    assert [c.metadata["source_ids"][0] for c in sections] == ["test.pdf#resting"]
+    assert "Short Rest" not in sections[0].text
+
+
+def test_anchor_uses_real_heading_not_a_table_row_with_the_same_name():
+    pages = [
+        Block(
+            "1\nAbility Scores\nEach ability describes how your character interacts with the world.\n"
+            "Skills Bonus\nStrength Athletics\nStrength Stealth\n"
+            "Strength\nStrength measures bodily power, athletic training, and the extent to which "
+            "you can exert raw physical force.",
+            {"source": "test.pdf", "page": 1},
+        )
+    ]
+    outline = [OutlineEntry(level=0, title="Ability Scores", page=1)]
+    anchors = {"ability-scores": (Anchor(parent="ability-scores", title="Strength", kind="rule"),)}
+    doc = build_stream(pages, outline, "test.pdf", anchors)
+    assert len(doc.entries) == 1
+    body = doc.text[doc.entries[0].start : doc.entries[0].end]
+    assert body.startswith("Strength\nStrength measures")
+    assert "Athletics" not in body
+
+
+def test_anchor_may_physically_live_in_the_previous_section():
+    # Outline bywa przesunięty: nagłówek `Coinage` jest w spanie rozdziału 4,
+    # ale wpis należy do rozdziału 5 i tak powstaje jego source_id.
+    pages = [
+        Block(
+            "1\nChapter 4: Adventuring\nAdventuring is a mix of travel, exploration and rest.",
+            {"source": "test.pdf", "page": 1},
+        ),
+        Block(
+            "2\nCoinage\nCommon coins come in several different denominations of the relative worth.",
+            {"source": "test.pdf", "page": 2},
+        ),
+        Block(
+            "3\nChapter 5: Equipment\nEvery adventurer needs gear for the road.",
+            {"source": "test.pdf", "page": 3},
+        ),
+    ]
+    outline = [
+        OutlineEntry(level=0, title="Chapter 4: Adventuring", page=1),
+        OutlineEntry(level=0, title="Chapter 5: Equipment", page=3),
+    ]
+    anchors = {
+        "chapter-5-equipment": (
+            Anchor(parent="chapter-5-equipment", title="Coinage", kind="equipment"),
+        )
+    }
+    doc = build_stream(pages, outline, "test.pdf", anchors)
+    chunks = structure_chunks(doc, META, size=1000)
+    entry_chunk = next(c for c in chunks if c.metadata.get("entry"))
+    assert entry_chunk.metadata["source_ids"][0] == "test.pdf#chapter-5-equipment/coinage"
+    assert entry_chunk.metadata["source_ids"][1] == "test.pdf#chapter-5-equipment"
+    assert entry_chunk.metadata["section"] == "Chapter 5: Equipment"
+    assert entry_chunk.metadata["page"] == 2
+
+
+def test_anchor_alias_groups_scattered_blocks_into_one_entry():
+    # `Dwarf Names` i `Dwarf Traits` fizycznie stoją za nagłówkiem `Elf` (układ
+    # dwukolumnowy), ale trójką w manifeście przypisujemy je do wpisu `dwarf`.
+    pages = [
+        Block(
+            "1\nRaces\nDwarf\nDwarves are a hardy folk of the hills and mountains.\n"
+            "Elf\nElves are a graceful people of the woods.\n"
+            "Dwarf Names\nDwarf names are harsh, with hard consonants.\n"
+            "Dwarf Traits\nSpeed 30 feet. Darkvision 60 feet. Stonecunning bonus.",
+            {"source": "test.pdf", "page": 1},
+        )
+    ]
+    outline = [OutlineEntry(level=0, title="Races", page=1)]
+    anchors = {
+        "races": (
+            Anchor(parent="races", title="Dwarf", kind="race"),
+            Anchor(parent="races", title="Elf", kind="race"),
+            Anchor(parent="races", title="Dwarf Names", kind="race", entry="dwarf"),
+            Anchor(parent="races", title="Dwarf Traits", kind="race", entry="dwarf"),
+        )
+    }
+    doc = build_stream(pages, outline, "test.pdf", anchors)
+    chunks = structure_chunks(doc, META, size=1000)
+    traits = next(c for c in chunks if "Darkvision" in c.text)
+    assert traits.metadata["entry"] == "Dwarf Traits"
+    assert traits.metadata["source_ids"][0] == "test.pdf#races/dwarf"
+    assert traits.metadata["section_id"] == "test.pdf#races"
+    # Nazwy ras nie zgubiły własnego wpisu: narracja dwarf ma ten sam identyfikator.
+    dwarf = [c for c in chunks if c.metadata.get("entry", "").startswith("Dwarf")]
+    assert {c.metadata["source_ids"][0] for c in dwarf} == {"test.pdf#races/dwarf"}
+    assert any("hardy folk" in c.text for c in dwarf)
 
 
 def test_summoned_stat_block_inside_powers_stays_in_power_entry():
