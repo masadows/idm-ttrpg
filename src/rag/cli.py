@@ -288,6 +288,13 @@ def cmd_review(args: argparse.Namespace) -> None:
             "Uruchom najpierw: uv run rag eval --generate"
         )
 
+    techniques = data.get("techniques", [])
+    retrieval_label = "+".join(techniques) if techniques else "dense"
+    config = data.get("config", {})
+    if config.get("retrieval_hybrid") and config.get("retrieval_rewrite"):
+        retrieval_label += f" (hybrid + rewrite, tryb {config.get('hybrid_rewrite_mode', 1)})"
+    level = data.get("level", "source")
+
     golden_path = Path(args.golden or data.get("golden", "eval/golden_rpg.jsonl"))
     gold_by_id = (
         {item.id: item for item in load_golden(golden_path)} if golden_path.exists() else {}
@@ -357,15 +364,17 @@ def cmd_review(args: argparse.Namespace) -> None:
             first_line = md_path.read_text(encoding="utf-8").splitlines()
             if first_line and first_line[0].startswith("# "):
                 title = first_line[0][2:]
-        md_path.write_text(to_markdown(data, title), encoding="utf-8")
+        markdown = to_markdown(data, title)
+        title_line, remainder = markdown.split("\n", maxsplit=1)
+        markdown = f"{title_line}\n\nMetoda wyszukiwania: `{retrieval_label}`\n{remainder}"
+        md_path.write_text(markdown, encoding="utf-8")
 
     legend = "[y/1] poprawna · [n/0] niepoprawna · [r] poprawna odmowa · [b] błędna odmowa · [Enter/s] pomiń · [q] zapisz i wyjdź"
     console.print(
         f"[bold]Ręczna ocena:[/] {escape(path.name)} ({len(rows)} pytań)\n"
+        f"[bold]Metoda wyszukiwania:[/] {escape(retrieval_label)}\n"
         f"[dim]{escape(legend)}[/]\n"
     )
-
-    level = data.get("level", "source")
 
     for idx, row in enumerate(rows, start=1):
         if args.only_ungraded and row.get("human_label"):
