@@ -144,7 +144,9 @@ def main() -> None:
     if failed:
         raise SystemExit(1)
 
-    console.print("\n[bold green]✅ Wszystkie podręczniki z manifest.json są pobrane i zweryfikowane![/]")
+    console.print(
+        "\n[bold green]✅ Wszystkie podręczniki z manifest.json są pobrane i zweryfikowane![/]"
+    )
 
 
 if __name__ == "__main__":
