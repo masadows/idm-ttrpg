@@ -30,3 +30,15 @@ def test_rpg_golden_covers_all_books() -> None:
         "Mythras - 2E (v3.1).pdf",
         "SW5e - Player's Handbook.pdf",
     } <= books
+
+
+def test_rpg_golden_has_quotes_for_expected_sources_and_review_notes() -> None:
+    """Audyt: każde oczekiwane źródło ma cytat, a oznaczone pytania – notatkę dla recenzenta."""
+    items = load_golden(ROOT / "eval" / "golden_rpg.jsonl")
+    for item in items:
+        quotes = item.extra.get("quotes", {})
+        for source_id in item.source_ids:
+            assert quotes.get(source_id), f"{item.id}: brak cytatu dla {source_id}"
+        if item.needs_review:
+            assert item.extra.get("review_note"), f"{item.id}: needs_review bez review_note"
+    assert any("cross_system" in item.tags for item in items)
