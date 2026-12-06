@@ -246,6 +246,8 @@ def cmd_eval(args: argparse.Namespace) -> None:
     if tags:
         label += "_tags-" + "+".join(tags)
     label += "_" + ("+".join(techniques) if techniques else "dense")
+    if settings.retrieval_hybrid and settings.retrieval_rewrite:
+        label += f"_hybrid-rewrite-mode-{settings.hybrid_rewrite_mode}"
     if args.generate:
         label += f"_{settings.llm_model.replace(':', '-').replace('/', '-')}"
     results |= {
