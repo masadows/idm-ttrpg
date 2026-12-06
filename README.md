@@ -182,6 +182,7 @@ Wszystkie ustawienia są w `.env` (szablon: `.env.example`), wczytuje je `src/ra
 | `RETRIEVAL_HYBRID` | `false` | hybrid search: dense + BM25, fuzja RRF (flaga `--hybrid` / `--no-hybrid`) |
 | `RETRIEVAL_RERANK` | `false` | reranking kandydatów cross-encoderem (flaga `--rerank`) |
 | `RETRIEVAL_REWRITE` | `false` | query rewriting przez LLM; szukamy oryginałem i wersją przepisaną (flaga `--rewrite`) |
+| `HYBRID_REWRITE_MODE` | `1` | tryb łączenia hybrid z rewrite: `1` = hybrid dla obu zapytań, `2` = dense dla oryginału i hybrid dla przepisanego (gdy włączone są `RETRIEVAL_HYBRID` i `RETRIEVAL_REWRITE`) |
 | `RETRIEVAL_SYSTEM_FILTER` | `false` | filtr `system`, gdy pytanie nazywa dokładnie jeden system (flaga `--system-filter`) |
 | `RERANK_CANDIDATES` | `20` | kandydaci z każdego wyszukiwania (prefetch w hybrid) i wejście rerankera |
 | `RERANK_MODEL` | `fastembed:BAAI/bge-reranker-v2-m3-int8` | model cross-encodera (FastEmbed/ONNX, wielojęzyczny) |

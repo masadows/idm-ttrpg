@@ -62,6 +62,7 @@ def settings(monkeypatch: pytest.MonkeyPatch) -> Settings:
         "RETRIEVAL_HYBRID",
         "RETRIEVAL_RERANK",
         "RETRIEVAL_REWRITE",
+        "HYBRID_REWRITE_MODE",
         "RETRIEVAL_SYSTEM_FILTER",
         "RERANK_CANDIDATES",
         "RERANK_MODEL",
@@ -171,6 +172,30 @@ def test_rewrite_searches_original_and_rewritten_query(
         "The monster has 8d6 hit points.",
     }
     assert rt.describe_retrieval(rewritten).startswith("rewrite")
+
+
+def test_hybrid_rewrite_mode_two_uses_dense_then_hybrid(
+    settings: Settings, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    calls: list[tuple[str, str]] = []
+
+    def fake_search(name: str):
+        def search(query, _settings, k, _collection, _query_filter):
+            calls.append((name, query))
+            return [rt.Hit(f"{name}: {query}", 1.0, {}, id=f"{name}:{query}")]
+
+        return search
+
+    monkeypatch.setattr(rt, "rewrite_query", lambda _query, _settings: "rewritten")
+    monkeypatch.setattr(rt, "dense_search", fake_search("dense"))
+    monkeypatch.setattr(rt, "hybrid_search", fake_search("hybrid"))
+    configured = replace(
+        settings, retrieval_rewrite=True, retrieval_hybrid=True, hybrid_rewrite_mode=2
+    )
+
+    rt.retrieve("original", configured)
+
+    assert calls == [("dense", "original"), ("hybrid", "rewritten")]
 
 
 def test_system_filter_applies_only_when_question_names_one_system(settings: Settings) -> None:

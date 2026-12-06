@@ -78,6 +78,7 @@ class Settings:
     retrieval_hybrid: bool = False  # dense + BM25, fuzja RRF
     retrieval_rerank: bool = False  # cross-encoder na kandydatach
     retrieval_rewrite: bool = False  # przepisywanie zapytania przez LLM
+    hybrid_rewrite_mode: int = 1  # 1: hybrid dla obu zapytań; 2: dense oryginału, hybrid rewrite
     retrieval_system_filter: bool = False  # filtr `system` z nazwy systemu w pytaniu
     # Liczba kandydatów: limit każdego prefetchu w hybrid search i wejściu rerankera.
     rerank_candidates: int = 20
@@ -96,6 +97,8 @@ class Settings:
             raise ValueError("CHUNK_OVERLAP musi być mniejszy niż CHUNK_SIZE")
         if self.rerank_candidates < 1:
             raise ValueError("RERANK_CANDIDATES musi być liczbą dodatnią")
+        if self.hybrid_rewrite_mode not in (1, 2):
+            raise ValueError("HYBRID_REWRITE_MODE musi mieć wartość 1 albo 2")
         if not self.rerank_model.strip():
             raise ValueError(
                 "RERANK_MODEL nie może być pusty (np. fastembed:BAAI/bge-reranker-v2-m3-int8)"
@@ -172,6 +175,7 @@ def load_settings(env_file: str | None = ".env") -> Settings:
         retrieval_hybrid=_env_bool("RETRIEVAL_HYBRID", False),
         retrieval_rerank=_env_bool("RETRIEVAL_RERANK", False),
         retrieval_rewrite=_env_bool("RETRIEVAL_REWRITE", False),
+        hybrid_rewrite_mode=int(_env("HYBRID_REWRITE_MODE", "1")),
         retrieval_system_filter=_env_bool("RETRIEVAL_SYSTEM_FILTER", False),
         rerank_candidates=int(_env("RERANK_CANDIDATES", "20")),
         rerank_model=_env("RERANK_MODEL", "fastembed:BAAI/bge-reranker-v2-m3-int8"),

@@ -99,8 +99,20 @@ def retrieve(
 
     limit = max(k, settings.rerank_candidates) if settings.retrieval_rerank else k
     per_query = max(limit, settings.rerank_candidates) if len(queries) > 1 else limit
-    search_fn = hybrid_search if settings.retrieval_hybrid else dense_search
-    results = [search_fn(q, settings, per_query, collection, query_filter) for q in queries]
+    if (
+        settings.retrieval_hybrid
+        and settings.retrieval_rewrite
+        and settings.hybrid_rewrite_mode == 2
+    ):
+        searches = [(dense_search, queries[0])]
+        if len(queries) > 1:
+            searches.append((hybrid_search, queries[1]))
+    else:
+        search_fn = hybrid_search if settings.retrieval_hybrid else dense_search
+        searches = [(search_fn, q) for q in queries]
+    results = [
+        search_fn(q, settings, per_query, collection, query_filter) for search_fn, q in searches
+    ]
     hits = rrf_fuse(results, limit) if len(results) > 1 else results[0]
     _check_embed_model(hits, settings)
 
