@@ -21,13 +21,13 @@ Rules:
 - Return only one English query on a single line.
 
 Examples:
-Question: Czy mogę osmalić gościa kulą ognia?
+Question: Czy mogę podpalić przeciwnika za pomocą kuli ognia?
 Query: Can I burn an enemy with the Fireball spell?
 
 Question: Jak działa przewaga i kiedy ją mam?
 Query: How does advantage work and when do I have it?
 
-Question: Ile razy mogę w turze zaatakować na 5. poziomie?
+Question: Ile razy w turze mogę zaatakować na 5. poziomie?
 Query: How many times can I attack per turn at level 5?
 
 Question: Czy mogę wykonać atak okazyjny, gdy przeciwnik ucieka?
@@ -55,7 +55,7 @@ def rewrite_query(query: str, settings: Settings) -> str:
             **chat_kwargs(settings),
             messages=[
                 {"role": "system", "content": REWRITE_PROMPT},
-                {"role": "user", "content": f"Pytanie: {query}\nZapytanie:"},
+                {"role": "user", "content": f"Question: {query}\Query:"},
             ],
         )
         _cache[key] = clean_rewrite(response.choices[0].message.content or "") or query
