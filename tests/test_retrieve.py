@@ -256,6 +256,11 @@ def test_cli_retrieval_flags_override_environment(monkeypatch: pytest.MonkeyPatc
     assert not settings_from_args(parse(["eval", "--no-hybrid"])).retrieval_hybrid
     assert settings_from_args(parse(["agent", "--rerank"])).retrieval_rerank
     assert settings_from_args(parse(["ask", "Fireball", "--rewrite"])).retrieval_rewrite
+    assert (
+        settings_from_args(parse(["eval", "--hybrid-rewrite-mode", "2"])).hybrid_rewrite_mode == 2
+    )
+    with pytest.raises(SystemExit):
+        parse(["eval", "--hybrid-rewrite-mode", "3"])
     assert parse(["ask", "Fireball", "--filter", "system=D&D 5e"]).filter == ["system=D&D 5e"]
 
 

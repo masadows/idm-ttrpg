@@ -36,6 +36,13 @@ def add_retrieval_flags(parser: argparse.ArgumentParser) -> None:
             default=None,
             help=help_text,
         )
+    parser.add_argument(
+        "--hybrid-rewrite-mode",
+        type=int,
+        choices=(1, 2),
+        default=None,
+        help="tryb łączenia hybrid z rewrite (1 albo 2; nadpisuje HYBRID_REWRITE_MODE)",
+    )
 
 
 def settings_from_args(args: argparse.Namespace) -> Settings:
@@ -45,6 +52,8 @@ def settings_from_args(args: argparse.Namespace) -> Settings:
         for name, value in vars(args).items()
         if name.startswith("retrieval_") and value is not None
     }
+    if args.hybrid_rewrite_mode is not None:
+        overrides["hybrid_rewrite_mode"] = args.hybrid_rewrite_mode
     return replace(get_settings(), **overrides)
 
 
