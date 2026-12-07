@@ -274,29 +274,11 @@ uruchom `make eval-rpg` i porównaj wyniki w `eval/results/`:
 | query rewriting (`--rewrite`) | `rewrite_query()`, `rewrite.py` | tłumaczenie polskich pytań gracza na angielskie terminy z podręczników; szukanie oryginałem i wersją przepisaną, fuzja RRF |
 | metadata filtering (`--filter`) | `build_filter()` | równość, listy (`MatchAny`) i zakresy (`Range`/`DatetimeRange`) po payloadzie |
 
-### Wyniki na złotym zbiorze RPG (120 pytań, poziom section)
+## Podsumowanie eksperymentów retrievalu E2
 
-Pełne przebiegi: `eval/results/comparison.md` (skrypt `scripts/compare_results.py`).
-
-| wariant | R@1 | R@3 | R@5 | MRR | foreign@5 | ret[s]/pyt. |
-|------|-----|-----|-----|-----|-----------|-------------|
-| baza (dense) | 0,48 | 0,69 | 0,74 | 0,60 | 0,25 | 2,2 |
-| hybrid | 0,48 | 0,61 | 0,75 | 0,59 | 0,23 | 2,3 |
-| rerank | 0,56 | 0,74 | 0,77 | 0,68 | 0,16 | 11,5 |
-| rewrite | 0,54 | 0,69 | 0,74 | 0,64 | 0,23 | 6,8 |
-| **filtr systemu** | **0,57** | 0,72 | 0,76 | 0,67 | **0,09** | **2,2** |
-| filtr + rerank | 0,56 | **0,74** | **0,78** | **0,68** | 0,10 | 6,3 |
-
-- **filtr systemu to najlepszy stosunek zysku do kosztu**: R@1 0,48→0,57, foreign@5 0,25→0,09,
-  18 pytań poprawionych, **zero pogorszonych**, cena zero (filtr w zapytaniu do Qdranta);
-- rerank dokłada najwięcej do recall (R@3/R@5) spośród pojedynczych technik, ale kosztem
-  ~11 s/pytanie; w połączeniu z filtrem systemu nie bije samego filtra na MRR (0,68 vs 0,67)
-  przy 3× dłuższym retrievalu;
-- hybrid i rewrite osobno nie podnoszą recall ponad bazę – pomagają głównie w MRR (rewrite);
-- po korekcie etykiet baza (dense) wzrosła z 0,34 do 0,48 R@1 – spora część „zysku filtra"
-  w starym pomiarze (0,34→0,43) była w rzeczywistości błędami złotych `source_ids`;
-- generacja na filtrze systemu (`--generate`): model poprawnie odpowiada/odmawia w 91% pytań,
-  cytat z oczekiwanego źródła pada w 68% pytań ze źródłem (`odm.`/`cyt.` w `eval`).
+Wyniki porównania pojedynczych technik i ich połączeń, wraz z wnioskami, znajdują się w
+[`eval/results/E2/E2_results.md`](eval/results/E2/E2_results.md). Raport E2 dotyczy przebiegów
+na poziomie `source`; ich szczegółowe wyniki per pytanie są w katalogu [`eval/results/E2`](eval/results/E2/).
 
 ### Co dalej
 
