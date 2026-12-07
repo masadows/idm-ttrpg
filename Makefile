@@ -1,7 +1,7 @@
 # Cienkie wrappery na `uv run rag ...` – na Windowsie bez make wpisz komendę z prawej strony.
 # Dodatkowe argumenty: make ingest ARGS="--chunking fixed --recreate"
 
-.PHONY: help setup pull pull_w up down check ingest ingest-rpg ask agent eval eval-rpg test lint reset-cache pull-reranker dashboard
+.PHONY: help setup pull pull_w up down check ingest ingest-rpg ask agent eval eval-rpg eval-rpg-retrieval test lint reset-cache pull-reranker dashboard
 
 DATA ?=
 Q ?=
@@ -60,6 +60,29 @@ eval-rpg: ## porównuje chunking strukturalny (rpg_structure) i fixed (rpg_fixed
 	uv run rag eval --golden $(GOLDEN) --collection rpg_fixed $(ARGS)
 	uv run rag eval --golden $(GOLDEN) --collection rpg_structure --level section $(ARGS)
 	uv run rag eval --golden $(GOLDEN) --collection rpg_fixed --level section $(ARGS)
+
+eval-rpg-retrieval: ## porównuje strategie wyszukiwania na rpg_structure (ARGS="--generate")
+	uv run rag eval --golden $(GOLDEN) --collection rpg_structure $(ARGS)
+	uv run rag eval --golden $(GOLDEN) --collection rpg_structure --hybrid $(ARGS)
+	uv run rag eval --golden $(GOLDEN) --collection rpg_structure --rerank $(ARGS)
+	uv run rag eval --golden $(GOLDEN) --collection rpg_structure --system-filter $(ARGS)
+	uv run rag eval --golden $(GOLDEN) --collection rpg_structure --rewrite $(ARGS)
+	uv run rag eval --golden $(GOLDEN) --collection rpg_structure --hybrid --rerank $(ARGS)
+	uv run rag eval --golden $(GOLDEN) --collection rpg_structure --hybrid --system-filter $(ARGS)
+	uv run rag eval --golden $(GOLDEN) --collection rpg_structure --hybrid --rewrite $(ARGS)
+	uv run rag eval --golden $(GOLDEN) --collection rpg_structure --hybrid --rewrite --hybrid-rewrite-mode 2 $(ARGS)
+	uv run rag eval --golden $(GOLDEN) --collection rpg_structure --rerank --system-filter $(ARGS)
+	uv run rag eval --golden $(GOLDEN) --collection rpg_structure --rerank --rewrite $(ARGS)
+	uv run rag eval --golden $(GOLDEN) --collection rpg_structure --system-filter --rewrite $(ARGS)
+	uv run rag eval --golden $(GOLDEN) --collection rpg_structure --hybrid --rerank --system-filter $(ARGS)
+	uv run rag eval --golden $(GOLDEN) --collection rpg_structure --hybrid --rerank --rewrite $(ARGS)
+	uv run rag eval --golden $(GOLDEN) --collection rpg_structure --hybrid --rerank --rewrite --hybrid-rewrite-mode 2 $(ARGS)
+	uv run rag eval --golden $(GOLDEN) --collection rpg_structure --hybrid --system-filter --rewrite $(ARGS)
+	uv run rag eval --golden $(GOLDEN) --collection rpg_structure --hybrid --system-filter --rewrite --hybrid-rewrite-mode 2 $(ARGS)
+	uv run rag eval --golden $(GOLDEN) --collection rpg_structure --rerank --system-filter --rewrite $(ARGS)
+	uv run rag eval --golden $(GOLDEN) --collection rpg_structure --hybrid --rerank --system-filter --rewrite $(ARGS)
+	uv run rag eval --golden $(GOLDEN) --collection rpg_structure --hybrid --rerank --system-filter --rewrite --hybrid-rewrite-mode 2 $(ARGS)
+
 
 dashboard: ## generuje docs/eval_dashboard.html z eval/results/*.json (ARGS="--run etykieta=glob")
 	uv run python scripts/build_dashboard.py $(ARGS)
