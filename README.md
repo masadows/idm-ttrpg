@@ -25,18 +25,29 @@ Minimalny, czytelny pipeline RAG dla Mistrza Gry i graczy, który uruchomisz lok
 
 ## Spis treści
 
-1. [Wymagania sprzętowe](#wymagania-sprzętowe)
-2. [Instalacja](#instalacja)
-3. [Okno kontekstu Ollamy – koniecznie przeczytaj](#okno-kontekstu-ollamy--koniecznie-przeczytaj)
-4. [Szybki start](#szybki-start)
-5. [Podręczniki RPG i chunking strukturalny](#podręczniki-rpg-i-chunking-strukturalny)
-6. [Konfiguracja (.env)](#konfiguracja-env)
-7. [Structured output: trzy tryby](#structured-output-trzy-tryby)
-8. [Słabszy laptop: Gemini API](#słabszy-laptop-gemini-api)
-9. [Ewaluacja i ręczna ocena odpowiedzi](#ewaluacja-i-ręczna-ocena-odpowiedzi)
-10. [Co dalej (TODO)](#co-dalej-todo)
-11. [Struktura repozytorium](#struktura-repozytorium)
-12. [Troubleshooting](#troubleshooting)
+- [idm-ttrpg – RAG dla podręczników RPG](#idm-ttrpg--rag-dla-podręczników-rpg)
+  - [Spis treści](#spis-treści)
+  - [Wymagania sprzętowe](#wymagania-sprzętowe)
+  - [Instalacja](#instalacja)
+    - [macOS](#macos)
+    - [Linux](#linux)
+    - [Windows](#windows)
+    - [Bez Dockera](#bez-dockera)
+  - [Okno kontekstu Ollamy – koniecznie przeczytaj](#okno-kontekstu-ollamy--koniecznie-przeczytaj)
+  - [Szybki start](#szybki-start)
+  - [Podręczniki RPG i chunking strukturalny](#podręczniki-rpg-i-chunking-strukturalny)
+  - [Konfiguracja (.env)](#konfiguracja-env)
+  - [Structured output: trzy tryby](#structured-output-trzy-tryby)
+  - [Słabszy laptop: Gemini API](#słabszy-laptop-gemini-api)
+  - [Ewaluacja i ręczna ocena odpowiedzi](#ewaluacja-i-ręczna-ocena-odpowiedzi)
+    - [Ręczna ocena odpowiedzi (`rag review`)](#ręczna-ocena-odpowiedzi-rag-review)
+    - [Dashboard wyników (`rag eval` → HTML)](#dashboard-wyników-rag-eval--html)
+  - [Podsumowanie pomiaru bazowego E1](#podsumowanie-pomiaru-bazowego-e1)
+  - [Techniki retrievalu](#techniki-retrievalu)
+  - [Podsumowanie eksperymentów retrievalu E2](#podsumowanie-eksperymentów-retrievalu-e2)
+    - [Co dalej](#co-dalej)
+  - [Struktura repozytorium](#struktura-repozytorium)
+  - [Troubleshooting](#troubleshooting)
 
 ## Wymagania sprzętowe
 
@@ -282,7 +293,7 @@ na poziomie `source`; ich szczegółowe wyniki per pytanie są w katalogu [`eval
 
 ### Co dalej
 
-- chunking entry-level dla ras/klas/broni/odpoczynku,
+- model wybiera narzędzia, np. przeszukiwanie Internetu np. Reddita czy stron specjalistycznych (z pytaniami od graczy do graczy),
 - contextual headers i sąsiednie chunki w retrievalu,
 - budżet kontekstu i kolejność fragmentów („lost in the middle”),
 - `citation_precision` i opcjonalny LLM-as-judge.
