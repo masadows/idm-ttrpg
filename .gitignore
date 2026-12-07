@@ -13,6 +13,7 @@ eval/results/*
 !eval/results/.gitkeep
 !eval/results/evaluation.md
 !eval/results/E1
+!eval/results/E2
 .DS_Store
 # Notatki prowadzącego (nie dla studentów)
 instructor/

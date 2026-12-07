@@ -25,11 +25,14 @@ config.py – jedyne źródło ustawień (dataclass `Settings` z .env)
 
 Kluczowe kontrakty:
 - **Chunk payload** w Qdrancie: `text`, `source`, `page`|`section`, `source_ids` (lista), `chunking`,
-  `chunk_index`, `embed_model`. Wektor nazwany `dense` (miejsce na sparse `bm25`).
+  `chunk_index`, `embed_model`. Wektory nazwane `dense` (embedding) i sparse `bm25` (FastEmbed, zawsze zapisywany przy ingeście).
 - **`source_ids`** są niezależne od chunkingu (`plik.pdf#p3`, `plik.md#Sekcja`, `plik.txt`);
   złote zbiory w `eval/*.jsonl` się do nich odwołują. Zmiana formatu = aktualizacja złotych zbiorów.
 - **Cytowania**: model zwraca numery fragmentów kontekstu (`Answer.citations`), mapowanie na źródła
   robi kod (`RagResult.cited_hits`). Nie każ modelowi przepisywać nazw plików.
+- **Techniki retrievalu**: przełączniki `RETRIEVAL_*` (domyślnie wyłączone) i flagi CLI
+  (`--hybrid`, `--rerank`, `--rewrite`, `--filter`); składane w `retrieve()`
+  (rewrite → dense/hybrid → filtr → rerank). Nowa technika = przełącznik + krok w `retrieve()`.
 - **Structured output**: zawsze przez `structured.complete_structured()` (`auto`: native → prompt;
   `tool` tylko jawnie w `.env`). Nie wywołuj `response_format` bezpośrednio – nie działa na Ollamie z runnerem MLX.
 

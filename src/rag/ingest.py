@@ -18,7 +18,7 @@ from pypdf import PdfReader
 
 from rag.chunking import Block, Chunk, chunk_blocks
 from rag.config import Settings
-from rag.embeddings import embed_documents
+from rag.embeddings import embed_documents, embed_sparse_documents
 from rag.normalize import basic_clean, join_split_words, word_counts
 from rag.rpg import chunk_rpg, parse_toc, read_outline
 from rag.store import ensure_collection, get_client, upsert_chunks
@@ -235,14 +235,19 @@ def ingest(
     t1 = time.perf_counter()
     vectors = embed_documents([c.text for c in chunks], settings)
     t2 = time.perf_counter()
+    sparse_vectors = embed_sparse_documents([c.text for c in chunks])
+    t3 = time.perf_counter()
     client = get_client(settings.qdrant_url)
     ensure_collection(client, collection, dim=len(vectors[0]), recreate=recreate)
-    upsert_chunks(client, collection, chunks, vectors, embed_model=settings.embed_model)
-    t3 = time.perf_counter()
+    upsert_chunks(
+        client, collection, chunks, vectors, sparse_vectors, embed_model=settings.embed_model
+    )
+    t4 = time.perf_counter()
     return {
         "collection": collection,
         "chunks": len(chunks),
         "files": len({c.metadata["source"] for c in chunks}),
         "embed_s": round(t2 - t1, 2),
-        "total_s": round(t3 - t0, 2),
+        "bm25_s": round(t3 - t2, 2),
+        "total_s": round(t4 - t0, 2),
     }

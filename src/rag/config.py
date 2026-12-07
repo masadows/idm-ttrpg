@@ -8,20 +8,35 @@ Przełączenie z lokalnej Ollamy na Gemini API to wyłącznie zmiana `.env`
 from __future__ import annotations
 
 import os
+import re
 from dataclasses import dataclass
 from functools import lru_cache
+from typing import Any
 from urllib.parse import urlparse
 
 from dotenv import load_dotenv
 
 STRUCTURED_OUTPUT_MODES = ("auto", "native", "tool", "prompt")
 CHUNKING_STRATEGIES = ("fixed", "recursive", "structure")
+BM25_MODEL = "Qdrant/bm25"
 
 
 def _env(name: str, default: str) -> str:
     """Zwraca zmienną środowiskową albo wartość domyślną (pusty string traktujemy jak brak)."""
     value = os.getenv(name)
     return value if value not in (None, "") else default
+
+
+def _env_bool(name: str, default: bool = False) -> bool:
+    """Przełącznik z `.env`: true/false."""
+    value = _env(name, str(default)).strip().lower()
+    if value in ("1", "true", "yes", "on"):
+        return True
+    if value in ("0", "false", "no", "off"):
+        return False
+    raise ValueError(
+        f"Dla zmiennej {name}={value!r} dozwolone są tylko: true/false, yes/no, on/off, 1/0"
+    )
 
 
 @dataclass(frozen=True)
@@ -59,6 +74,17 @@ class Settings:
     chunk_overlap: int
     structured_output: str
 
+    # --- Techniki retrievalu ---
+    retrieval_hybrid: bool = False  # dense + BM25, fuzja RRF
+    retrieval_rerank: bool = False  # cross-encoder na kandydatach
+    retrieval_rewrite: bool = False  # przepisywanie zapytania przez LLM
+    hybrid_rewrite_mode: int = 1  # 1: hybrid dla obu zapytań; 2: dense oryginału, hybrid rewrite
+    retrieval_system_filter: bool = False  # filtr `system` z nazwy systemu w pytaniu
+    # Liczba kandydatów: limit każdego prefetchu w hybrid search i wejściu rerankera.
+    rerank_candidates: int = 20
+    # Cross-encoder FastEmbed (ONNX). Wielojęzyczny, bo pytania są po polsku, a korpus po angielsku.
+    rerank_model: str = "fastembed:BAAI/bge-reranker-v2-m3-int8"
+
     def validate(self) -> None:
         """Sprawdza wartości, które łatwo wpisać błędnie, i rzuca czytelny błąd."""
         if self.structured_output not in STRUCTURED_OUTPUT_MODES:
@@ -69,6 +95,14 @@ class Settings:
             raise ValueError(f"CHUNKING={self.chunking!r}; dozwolone: {CHUNKING_STRATEGIES}")
         if self.chunk_overlap >= self.chunk_size:
             raise ValueError("CHUNK_OVERLAP musi być mniejszy niż CHUNK_SIZE")
+        if self.rerank_candidates < 1:
+            raise ValueError("RERANK_CANDIDATES musi być liczbą dodatnią")
+        if self.hybrid_rewrite_mode not in (1, 2):
+            raise ValueError("HYBRID_REWRITE_MODE musi mieć wartość 1 albo 2")
+        if not self.rerank_model.strip():
+            raise ValueError(
+                "RERANK_MODEL nie może być pusty (np. fastembed:BAAI/bge-reranker-v2-m3-int8)"
+            )
 
     @property
     def is_local_ollama(self) -> bool:
@@ -77,14 +111,31 @@ class Settings:
         return host in ("localhost", "127.0.0.1")
 
 
-def parse_filters(text: str) -> dict[str, str]:
-    """„system=D&D 5e,role=gm” → {"system": "D&D 5e", "role": "gm"}."""
-    filters: dict[str, str] = {}
+_FILTER_RE = re.compile(r"^\s*([\w.]+)\s*(>=|<=|=|>|<)\s*(.+?)\s*$")
+_RANGE_OPS = {">=": "gte", "<=": "lte", ">": "gt", "<": "lt"}
+
+
+def parse_filters(text: str) -> dict[str, Any]:
+    """Filtry z CLI (`--filter`, oddzielone przecinkami) → słownik dla `retrieve.build_filter`.
+
+    - `system=D&D 5e` -> {"system": "D&D 5e"},
+    - `system=D&D 5e|Mythras` -> {"system": ["D&D 5e", "Mythras"]}),
+    - `page>=3,page<=5` -> {"page": {"gte": 3, "lte": 5}}.
+    """
+    filters: dict[str, Any] = {}
     for part in filter(None, (p.strip() for p in text.split(","))):
-        key, sep, value = part.partition("=")
-        if not sep:
-            raise ValueError(f"Filtr {part!r} musi mieć postać pole=wartość")
-        filters[key.strip()] = value.strip()
+        match = _FILTER_RE.match(part)
+        if not match:
+            raise ValueError(
+                f"Filtr {part!r} musi mieć postać pole=wartość, pole=a|b albo pole>=wartość"
+            )
+        key, op, value = match.groups()
+        if op == "=":
+            values = [v.strip() for v in value.split("|")]
+            filters[key] = values if len(values) > 1 else values[0]
+        else:
+            bound: Any = int(value) if value.isdigit() else value
+            filters.setdefault(key, {})[_RANGE_OPS[op]] = bound
     return filters
 
 
@@ -121,6 +172,13 @@ def load_settings(env_file: str | None = ".env") -> Settings:
         chunk_size=int(_env("CHUNK_SIZE", "800")),
         chunk_overlap=int(_env("CHUNK_OVERLAP", "120")),
         structured_output=_env("STRUCTURED_OUTPUT", "auto"),
+        retrieval_hybrid=_env_bool("RETRIEVAL_HYBRID", False),
+        retrieval_rerank=_env_bool("RETRIEVAL_RERANK", False),
+        retrieval_rewrite=_env_bool("RETRIEVAL_REWRITE", False),
+        hybrid_rewrite_mode=int(_env("HYBRID_REWRITE_MODE", "1")),
+        retrieval_system_filter=_env_bool("RETRIEVAL_SYSTEM_FILTER", False),
+        rerank_candidates=int(_env("RERANK_CANDIDATES", "20")),
+        rerank_model=_env("RERANK_MODEL", "fastembed:BAAI/bge-reranker-v2-m3-int8"),
     )
     settings.validate()
     return settings

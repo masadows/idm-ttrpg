@@ -5,6 +5,7 @@ from __future__ import annotations
 import argparse
 import logging
 import sys
+from dataclasses import replace
 from pathlib import Path
 
 from rich.console import Console
@@ -13,9 +14,47 @@ from rich.markdown import Markdown
 from rich.markup import escape
 from rich.table import Table
 
-from rag.config import CHUNKING_STRATEGIES, get_settings
+from rag.config import CHUNKING_STRATEGIES, Settings, get_settings
 
 console = Console()
+
+RETRIEVAL_FLAGS = {
+    "hybrid": "hybrid search: dense + sparse (BM25), fuzja RRF (RETRIEVAL_HYBRID)",
+    "rerank": "reranking kandydatów cross-encoderem RERANK_MODEL (RETRIEVAL_RERANK)",
+    "rewrite": "przepisywanie zapytania przez LLM, wyniki łączone z oryginałem (RETRIEVAL_REWRITE)",
+    "system-filter": "filtr systemu: tylko gdy pytanie nazywa dokładnie jeden system"
+    " (RETRIEVAL_SYSTEM_FILTER)",
+}
+
+
+def add_retrieval_flags(parser: argparse.ArgumentParser) -> None:
+    for flag, help_text in RETRIEVAL_FLAGS.items():
+        parser.add_argument(
+            f"--{flag}",
+            dest="retrieval_" + flag.replace("-", "_"),
+            action=argparse.BooleanOptionalAction,
+            default=None,
+            help=help_text,
+        )
+    parser.add_argument(
+        "--hybrid-rewrite-mode",
+        type=int,
+        choices=(1, 2),
+        default=None,
+        help="tryb łączenia hybrid z rewrite (1 albo 2; nadpisuje HYBRID_REWRITE_MODE)",
+    )
+
+
+def settings_from_args(args: argparse.Namespace) -> Settings:
+    """Buduje Settings z argumentów wiersza poleceń (nadpisanie .env)."""
+    overrides = {
+        name: value
+        for name, value in vars(args).items()
+        if name.startswith("retrieval_") and value is not None
+    }
+    if args.hybrid_rewrite_mode is not None:
+        overrides["hybrid_rewrite_mode"] = args.hybrid_rewrite_mode
+    return replace(get_settings(), **overrides)
 
 
 def cmd_ingest(args: argparse.Namespace) -> None:
@@ -31,20 +70,19 @@ def cmd_ingest(args: argparse.Namespace) -> None:
     console.print(
         f"✅ Zaindeksowano {stats['chunks']} chunków z {stats['files']} plików do "
         f"kolekcji [bold]{stats['collection']}[/] w {stats['total_s']}s "
-        f"(embedding: {stats['embed_s']}s)"
+        f"(embedding: {stats['embed_s']}s, BM25: {stats['bm25_s']}s)"
     )
 
 
 def cmd_ask(args: argparse.Namespace) -> None:
     from rag.config import parse_filters
     from rag.generate import answer_question, best_quote, render_answer
+    from rag.retrieve import describe_retrieval, effective_filters
 
+    settings = settings_from_args(args)
+    filters = parse_filters(",".join(args.filter))
     result = answer_question(
-        args.question,
-        get_settings(),
-        k=args.k,
-        collection=args.collection,
-        filters=parse_filters(",".join(args.filter)),
+        args.question, settings, k=args.k, collection=args.collection, filters=filters
     )
     console.print(Markdown(render_answer(result)))
     if result.answered_from_context:
@@ -65,17 +103,39 @@ def cmd_ask(args: argparse.Namespace) -> None:
         for i, hit in retrieved_only:
             console.print(f"  [dim][{i}] {hit.label()}  (score {hit.score:.3f})[/]")
     console.print(
-        f"[dim]retrieval {result.retrieve_s}s · generacja {result.generate_s}s · "
+        f"[dim]retrieval {result.retrieve_s}s ({describe_retrieval(settings)}) · "
+        f"generacja {result.generate_s}s · "
         f"structured output: {result.mode}[/]"
     )
     if args.show_context:
+        console.rule(f"Kontekst · retrieval {describe_retrieval(settings)}")
+        applied = effective_filters(args.question, settings, filters)
+        console.print(f"[bold]Filtr metadanych:[/] {format_filters(applied, filters)}")
+        if settings.retrieval_rewrite:
+            from rag.rewrite import rewrite_query  # z cache – bez ponownego wywołania LLM
+
+            console.print(
+                f"[bold]Przepisane zapytanie:[/] {rewrite_query(args.question, settings)}"
+            )
         for i, hit in enumerate(result.hits, start=1):
             console.rule(f"[{i}] {hit.label()}")
             console.print(hit.text)
 
 
+def format_filters(applied: dict, manual: dict) -> str:
+    """Filtr do wyświetlenia, z zaznaczeniem, skąd pochodzi każdy warunek."""
+    if not applied:
+        return "brak"
+    parts = []
+    for key, value in applied.items():
+        origin = "--filter" if key in manual else "reguła systemu"
+        parts.append(f"{key}={value} ({origin})")
+    return ", ".join(parts)
+
+
 def cmd_agent(args: argparse.Namespace) -> None:
     from rag.agent import AgentStep, run_agent
+    from rag.retrieve import describe_retrieval
 
     def show(step: AgentStep) -> None:
         if step.kind == "tool_call":
@@ -84,7 +144,8 @@ def cmd_agent(args: argparse.Namespace) -> None:
         else:
             console.print(Markdown(step.content))
 
-    settings = get_settings()
+    settings = settings_from_args(args)
+    console.print(f"[dim]retrieval {describe_retrieval(settings)}[/]")
     if args.question:
         run_agent(args.question, settings, on_step=show)
         return
@@ -101,34 +162,57 @@ SHORT_HEADERS = {
     "citation_hit": "cyt.",
     "inline_cited": "[n]",
     "latency_s": "t[s]",
+    "retrieval_s": "ret[s]",
     "human_acc": "ręczna",
 }
 
 
-def cmd_eval(args: argparse.Namespace) -> None:
-    from rag.eval import evaluate, format_cell, load_golden, save_results
+def short_header(col: str) -> str:
+    """Krótki nagłówek kolumny metryki: „recall@5” → „R@5”, „foreign@5” → „F@5”."""
+    return SHORT_HEADERS.get(col, col.replace("recall@", "R@").replace("foreign@", "F@"))
 
-    settings = get_settings()
+
+def add_metric_columns(table: Table, metric_cols: list[str]) -> None:
+    """Kolumny metryk wyrównane do prawej (wspólne dla tabeli pytań i tabeli per tag)."""
+    for col in metric_cols:
+        header = short_header(col)
+        table.add_column(
+            escape(header), justify="right", no_wrap=True, min_width=max(4, len(header))
+        )
+
+
+def cmd_eval(args: argparse.Namespace) -> None:
+    from rag.config import parse_filters
+    from rag.eval import evaluate, filter_by_tags, format_cell, load_golden, save_results
+    from rag.retrieve import describe_retrieval, enable_techniques
+
+    settings = settings_from_args(args)
+    techniques = enable_techniques(settings)
     items = load_golden(Path(args.golden))
+    tags = [t.strip() for t in args.tags.split(",") if t.strip()] if args.tags else []
+    if tags:
+        items = filter_by_tags(items, tags)
+    filters = parse_filters(",".join(args.filter)) if args.filter else None
     results = evaluate(
-        items, settings, generate=args.generate, collection=args.collection, level=args.level
+        items,
+        settings,
+        generate=args.generate,
+        collection=args.collection,
+        level=args.level,
+        filters=filters,
     )
     summary = results["summary"]
     # Kolumny = metryki policzone w tym przebiegu (bez --generate nie ma metryk odpowiedzi).
     metric_cols = [c for c in summary if c != "questions" and summary[c] is not None]
     table = Table(
         title=f"Eval: {args.golden} · {settings.llm_model} · {args.collection or settings.collection}"
+        f" · retrieval: {describe_retrieval(settings)}"
     )
     table.add_column("id", no_wrap=True, min_width=7)
     # Kolumna z pytaniem dostaje to, co zostaje po metrykach (pełne pytania są w pliku .md).
     question_width = max(10, min(50, console.width - 10 - 8 * len(metric_cols)))
     table.add_column("pytanie", width=question_width, no_wrap=True, overflow="ellipsis")
-    for col in metric_cols:
-        header = SHORT_HEADERS.get(col, col.replace("recall@", "R@"))
-        # escape: „[n]” i „t[s]” rich wziąłby za znaczniki formatowania.
-        table.add_column(
-            escape(header), justify="right", no_wrap=True, min_width=max(4, len(header))
-        )
+    add_metric_columns(table, metric_cols)
     for row in results["rows"]:
         table.add_row(row["id"], row["question"], *(format_cell(row.get(c)) for c in metric_cols))
     table.add_section()
@@ -138,7 +222,26 @@ def cmd_eval(args: argparse.Namespace) -> None:
         *(format_cell(summary.get(c)) for c in metric_cols),
     )
     console.print(table)
-    legend = "R@k = recall@k · MRR = mean reciprocal rank · ctx = znaki kontekstu w top-k"
+
+    # Średnie per kategoria.
+    by_tag = Table(title="Per kategoria (tag)")
+    by_tag.add_column("kategoria", no_wrap=True)
+    by_tag.add_column("pytań", justify="right", no_wrap=True)
+    add_metric_columns(by_tag, metric_cols)
+    for tag, stats in results["summary_by_tag"].items():
+        by_tag.add_row(
+            tag,
+            f"{stats['with_sources']}/{stats['questions']}",
+            *(format_cell(stats.get(c)) for c in metric_cols),
+        )
+    console.print(by_tag)
+
+    legend = (
+        "R@k = recall@k · MRR = mean reciprocal rank · F@k = foreign@k: odsetek chunków z top-k"
+        " z pliku spoza source_ids pytania · ctx = znaki kontekstu w top-k"
+        " · pytań = z source_ids (recall, MRR, F@k) / łącznie"
+        " · ret[s] = czas retrievalu na pytanie"
+    )
     if args.generate:
         legend += (
             " · odm. = poprawna odmowa/odpowiedź · cyt. = cytat z oczekiwanego źródła"
@@ -149,6 +252,11 @@ def cmd_eval(args: argparse.Namespace) -> None:
     label = f"{Path(args.golden).stem}_{args.collection or settings.collection}"
     if args.level != "source":
         label += f"_{args.level}"
+    if tags:
+        label += "_tags-" + "+".join(tags)
+    label += "_" + ("+".join(techniques) if techniques else "dense")
+    if settings.retrieval_hybrid and settings.retrieval_rewrite:
+        label += f"_hybrid-rewrite-mode-{settings.hybrid_rewrite_mode}"
     if args.generate:
         label += f"_{settings.llm_model.replace(':', '-').replace('/', '-')}"
     results |= {
@@ -156,6 +264,9 @@ def cmd_eval(args: argparse.Namespace) -> None:
         "collection": args.collection or settings.collection,
         "level": args.level,
         "generate": args.generate,
+        "tags": tags,
+        "filters": filters,
+        "techniques": techniques,
     }
     path = save_results(results, settings, Path("eval/results"), label)
     console.print(f"[dim]Zapisano: {path}[/]")
@@ -372,8 +483,10 @@ def build_parser() -> argparse.ArgumentParser:
         action="append",
         default=[],
         metavar="POLE=WARTOŚĆ",
-        help="filtr metadanych, np. --filter system=D&D 5e (można powtarzać)",
+        help="filtr metadanych: pole=wartość, pole=a|b, pole>=data (można powtarzać),"
+        " np. --filter system=D&D 5e",
     )
+    add_retrieval_flags(p)
     p.set_defaults(func=cmd_ask)
 
     p = sub.add_parser("review", help="ręczna ocena wygenerowanych odpowiedzi w pliku wyników JSON")
@@ -388,6 +501,7 @@ def build_parser() -> argparse.ArgumentParser:
 
     p = sub.add_parser("agent", help="agent z narzędziem search_docs")
     p.add_argument("question", nargs="?")
+    add_retrieval_flags(p)
     p.set_defaults(func=cmd_agent)
 
     p = sub.add_parser("eval", help="ewaluacja na złotym zbiorze")
@@ -400,6 +514,19 @@ def build_parser() -> argparse.ArgumentParser:
         help="granulacja source_ids: jak w złotym zbiorze albo na poziomie sekcji",
     )
     p.add_argument("--collection")
+    p.add_argument(
+        "--tags",
+        metavar="TAG,TAG",
+        help="tylko pytania z co najmniej jednym z tagów, np. --tags dnd,mythras",
+    )
+    p.add_argument(
+        "--filter",
+        action="append",
+        default=[],
+        metavar="POLE=WARTOŚĆ",
+        help="ręczny filtr metadanych dla wszystkich pytań (można powtarzać)",
+    )
+    add_retrieval_flags(p)
     p.set_defaults(func=cmd_eval)
 
     p = sub.add_parser("check", help="smoke test środowiska")

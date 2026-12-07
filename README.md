@@ -25,18 +25,29 @@ Minimalny, czytelny pipeline RAG dla Mistrza Gry i graczy, który uruchomisz lok
 
 ## Spis treści
 
-1. [Wymagania sprzętowe](#wymagania-sprzętowe)
-2. [Instalacja](#instalacja)
-3. [Okno kontekstu Ollamy – koniecznie przeczytaj](#okno-kontekstu-ollamy--koniecznie-przeczytaj)
-4. [Szybki start](#szybki-start)
-5. [Podręczniki RPG i chunking strukturalny](#podręczniki-rpg-i-chunking-strukturalny)
-6. [Konfiguracja (.env)](#konfiguracja-env)
-7. [Structured output: trzy tryby](#structured-output-trzy-tryby)
-8. [Słabszy laptop: Gemini API](#słabszy-laptop-gemini-api)
-9. [Ewaluacja i ręczna ocena odpowiedzi](#ewaluacja-i-ręczna-ocena-odpowiedzi)
-10. [Co dalej (TODO)](#co-dalej-todo)
-11. [Struktura repozytorium](#struktura-repozytorium)
-12. [Troubleshooting](#troubleshooting)
+- [idm-ttrpg – RAG dla podręczników RPG](#idm-ttrpg--rag-dla-podręczników-rpg)
+  - [Spis treści](#spis-treści)
+  - [Wymagania sprzętowe](#wymagania-sprzętowe)
+  - [Instalacja](#instalacja)
+    - [macOS](#macos)
+    - [Linux](#linux)
+    - [Windows](#windows)
+    - [Bez Dockera](#bez-dockera)
+  - [Okno kontekstu Ollamy – koniecznie przeczytaj](#okno-kontekstu-ollamy--koniecznie-przeczytaj)
+  - [Szybki start](#szybki-start)
+  - [Podręczniki RPG i chunking strukturalny](#podręczniki-rpg-i-chunking-strukturalny)
+  - [Konfiguracja (.env)](#konfiguracja-env)
+  - [Structured output: trzy tryby](#structured-output-trzy-tryby)
+  - [Słabszy laptop: Gemini API](#słabszy-laptop-gemini-api)
+  - [Ewaluacja i ręczna ocena odpowiedzi](#ewaluacja-i-ręczna-ocena-odpowiedzi)
+    - [Ręczna ocena odpowiedzi (`rag review`)](#ręczna-ocena-odpowiedzi-rag-review)
+    - [Dashboard wyników (`rag eval` → HTML)](#dashboard-wyników-rag-eval--html)
+  - [Podsumowanie pomiaru bazowego E1](#podsumowanie-pomiaru-bazowego-e1)
+  - [Techniki retrievalu](#techniki-retrievalu)
+  - [Podsumowanie eksperymentów retrievalu E2](#podsumowanie-eksperymentów-retrievalu-e2)
+    - [Co dalej](#co-dalej)
+  - [Struktura repozytorium](#struktura-repozytorium)
+  - [Troubleshooting](#troubleshooting)
 
 ## Wymagania sprzętowe
 
@@ -128,6 +139,9 @@ make ingest-rpg  # indeksuje 4 podręczniki z data/raw w kolekcjach rpg_structur
 make ask Q="Jaki zasięg i obrażenia ma czar Fireball w D&D 5e?" ARGS='--filter "system=D&D 5e"'
 make agent Q="Porównaj jak działa pancerz w D&D 5e oraz w systemie Mythras."
 make eval-rpg    # porównuje rpg_structure i rpg_fixed na eval/golden_rpg.jsonl (source + section)
+make eval-rpg ARGS=--generate  # + ocena wygenerowanych odpowiedzi, odmów i cytowań
+make eval-rpg ARGS="--generate --hybrid"  # + ocena z użyciem hybrydowego retrievalu
+make dashboard   # docs/eval_dashboard.html: wyniki per pytanie, porównanie wariantów
 ```
 
 Jeśli nie masz jeszcze pobranych PDF-ów w `data/raw/`, możesz przetestować pipeline na krótkich plikach przykładowych w `data/sample/`:
@@ -177,6 +191,13 @@ Wszystkie ustawienia są w `.env` (szablon: `.env.example`), wczytuje je `src/ra
 | `LLM_TEMPERATURE` | `0` | temperatura generacji (0 = powtarzalne odpowiedzi i eval) |
 | `EMBED_QUERY_INSTRUCTION` | instrukcja RPG dla qwen3-embedding | doklejana do zapytań (nie do dokumentów) |
 | `STRUCTURED_OUTPUT` | `auto` | `auto` / `native` / `tool` / `prompt` |
+| `RETRIEVAL_HYBRID` | `false` | hybrid search: dense + BM25, fuzja RRF (flaga `--hybrid` / `--no-hybrid`) |
+| `RETRIEVAL_RERANK` | `false` | reranking kandydatów cross-encoderem (flaga `--rerank`) |
+| `RETRIEVAL_REWRITE` | `false` | query rewriting przez LLM; szukamy oryginałem i wersją przepisaną (flaga `--rewrite`) |
+| `HYBRID_REWRITE_MODE` | `1` | tryb łączenia hybrid z rewrite: `1` = hybrid dla obu zapytań, `2` = dense dla oryginału i hybrid dla przepisanego (gdy włączone są `RETRIEVAL_HYBRID` i `RETRIEVAL_REWRITE`; CLI: `--hybrid-rewrite-mode 1|2`) |
+| `RETRIEVAL_SYSTEM_FILTER` | `false` | filtr `system`, gdy pytanie nazywa dokładnie jeden system (flaga `--system-filter`) |
+| `RERANK_CANDIDATES` | `20` | kandydaci z każdego wyszukiwania (prefetch w hybrid) i wejście rerankera |
+| `RERANK_MODEL` | `fastembed:BAAI/bge-reranker-v2-m3-int8` | model cross-encodera (FastEmbed/ONNX, wielojęzyczny) |
 
 ## Structured output: trzy tryby
 
@@ -193,12 +214,27 @@ Odkomentuj blok Gemini w `.env` (szablon w `.env.example`): klucz z
 
 ## Ewaluacja i ręczna ocena odpowiedzi
 
-Złoty zbiór `eval/golden_rpg.jsonl` zawiera pytania przekrojowe dla wszystkich czterech podręczników (zaklęcia, potwory, mechanika walki, moce SW5e oraz pytania spoza korpusu sprawdzające odmowę odpowiedzi). Każdy rekord posiada dokładne `source_ids` (poziom wpisu) oraz `section_ids` (poziom sekcji/rozdziału):
+Złoty zbiór `eval/golden_rpg.jsonl` zawiera pytania przekrojowe dla wszystkich czterech podręczników (zaklęcia, potwory, mechanika walki, moce SW5e oraz pytania spoza korpusu sprawdzające odmowę odpowiedzi). Etykiety są wyrównane do granulacji, którą faktycznie produkuje chunker:
+
+- `source_ids` – identyfikatory chunków (wpis zaklęcia/potwora/mocy albo sekcja, gdy chunker nie dzieli rozdziału na wpisy),
+- `section_ids` – `section_id` chunka; używane przez `--level section`,
+- `entry_ids` – zachowane oryginalne, bardziej szczegółowe identyfikatory (np. `chapter-2-races/elf`) dla pytań, w których chunker produkuje tylko sekcję; po dodaniu chunkingu entry-level można je przywrócić,
+- `quotes` – fragment chunka będący dowodem dla danego `source_id` (generowany z indeksu, do weryfikacji),
+- `needs_review` + `review_note` – pytania, w których etykieta wymagała korekty (np. zła nazwa rozdziału albo brak wpisu w chunkerze). Przegląd ręczny zakończony 2026-12-05: wszystkie flagi zamknięte (grupy spłaszczenia/mapowania zaakceptowane zbiorczo), poprawione odpowiedzi wzorcowe rpg103 (w PHB nie ma reguły o dodatkowym koszcie mocy przeciwnej strony) i rpg113 (moc to `Choke`, efekt `restrained`, nie „Force Choke”/grappled).
 
 ```bash
 make eval-rpg                        # porównanie rpg_structure vs rpg_fixed (poziom source i section)
 make eval-rpg ARGS=--generate        # + ocena wygenerowanych odpowiedzi, odmów i cytowań
+make eval ARGS="--rerank --system-filter"       # pojedyncze techniki na tych samych danych
+make eval ARGS="--tags dnd"                     # tylko pytania o D&D (tag z golden)
+make eval ARGS="--filter system=D&D 5e"         # ręczny filtr metadanych
 ```
+
+Poza `recall@k` i `MRR` eval liczy `foreign@k` – odsetek chunków w top-k z pliku spoza
+`source_ids` pytania. To wychwytuje sytuację, w której trafna reguła D&D trafia do kontekstu
+obok prawie identycznych fragmentów SW5e/Mythras (recall tego nie karze, a model dostaje
+sprzeczny kontekst). Wyniki są zapisywane per pytanie i per tag (`summary_by_tag`), więc widać,
+które kategorie poprawia dana technika. Pytanie z kilkoma tagami liczy się w każdym z nich.
 
 ### Ręczna ocena odpowiedzi (`rag review`)
 
@@ -214,21 +250,53 @@ Oceny są zapisywane bezpośrednio w pliku JSON (`human_label`, `human_score`, `
 (`summary.human_review`) liczbę ocenionych oraz pominiętych pytań, liczności i udziały etykiet
 (`correct`, `incorrect`, `refusal_ok`, `refusal_bad`) oraz metrykę `human_score`. To samo
 podsumowanie jest generowane osobno dla każdego tagu w polu `summary.human_review.by_tag`.
-Przy wielu tagach pytanie jest przypisywane wyłącznie do pierwszego tagu.
+Pytanie z wieloma tagami liczy się w każdym z nich.
+
+### Dashboard wyników (`rag eval` → HTML)
+
+`make dashboard` czyta istniejące pliki `eval/results/*.json` (bez ponownego retrievalu) i zapisuje
+`docs/eval_dashboard.html` – statyczny plik działający offline. Dashboard pozwala:
+
+- porównać dwa warianty (np. `--system-filter` z `--system-filter --rerank`) i zobaczyć, które
+  pytania poprawiły się lub pogorszyły (zmiana MRR),
+- filtrować pytania po dowolnym tagu (`dnd`, `mythras`, `medium`, …),
+- zobaczyć oczekiwane `source_ids` z cytatami, zachowane `entry_ids`, notatkę audytu,
+- zobaczyć top-5 zapisane przez eval (`retrieved_sources`) i metryki wszystkich wariantów,
+- skopiować gotową komendę `make ask ... --show-context` dla wybranego pytania.
+
+Domyślnie skrypt wybiera najnowsze przebiegi dla typowych wariantów, preferując `--level section`.
+Własny zestaw: `make dashboard ARGS='--run "baza=*_section_dense.json" --run "filtr=*_section_system_filter.json"'`.
+Przebiegi z `--generate` (nazwa pliku kończy się modelem LLM) dodaje się przez `--gen`,
+np. `make dashboard ARGS='--gen "filtr=*_section_system_filter_qwen*.json"'`.
 
 ## Podsumowanie pomiaru bazowego E1
 [`eval/results/E1/E1_results.md`](eval/results/E1/E1_results.md).
 
-## Co dalej (TODO)
+## Techniki retrievalu
 
-W `src/rag/retrieve.py` znajdują się miejsca na dalsze rozszerzenia – po każdej zmianie uruchom `make eval-rpg`:
+Wszystkie techniki są domyślnie wyłączone (wynik bazowy = dense top-k). Po każdej zmianie
+uruchom `make eval-rpg` i porównaj wyniki w `eval/results/`:
 
-| TODO | Gdzie | Idea |
+| Technika | Gdzie | Idea |
 |------|-------|------|
-| `TODO(hybrid)` | `hybrid_search()`, `store.py` | dense + sparse BM25 (FastEmbed `Qdrant/bm25`), fuzja RRF – szczególnie skuteczna dla dokładnych nazw własnych zaklęć i potworów |
-| `TODO(reranking)` | `rerank()` | cross-encoder `BAAI/bge-reranker-v2-m3` na top-20 kandydatach |
-| `TODO(metadata-filtering)` | `build_filter()` | rozbudowa filtrów payloadu (`MatchAny`, zakresy stron) |
-| `TODO(query-rewriting)` | `rewrite_query()` | tłumaczenie polskich zapytań gracza na angielskie terminy z podręczników (cross-lingual query expansion) |
+| hybrid (`--hybrid`) | `hybrid_search()`, `store.py` | dense + sparse BM25 (FastEmbed `Qdrant/bm25`), fuzja RRF – dokładne nazwy zaklęć, kości, skróty |
+| reranking (`--rerank`) | `rerank()`, `rerank.py` | cross-encoder `BAAI/bge-reranker-v2-m3-int8` (ONNX) na top-20 kandydatach; pytania PL, korpus EN |
+| system filter (`--system-filter`) | `effective_filters()`, `systems.py` | `system` z nazwy systemu w pytaniu; tylko gdy nazwany jest dokładnie jeden (pytania porównawcze bez filtra) |
+| query rewriting (`--rewrite`) | `rewrite_query()`, `rewrite.py` | tłumaczenie polskich pytań gracza na angielskie terminy z podręczników; szukanie oryginałem i wersją przepisaną, fuzja RRF |
+| metadata filtering (`--filter`) | `build_filter()` | równość, listy (`MatchAny`) i zakresy (`Range`/`DatetimeRange`) po payloadzie |
+
+## Podsumowanie eksperymentów retrievalu E2
+
+Wyniki porównania pojedynczych technik i ich połączeń, wraz z wnioskami, znajdują się w
+[`eval/results/E2/E2_results.md`](eval/results/E2/E2_results.md). Raport E2 dotyczy przebiegów
+na poziomie `source`; ich szczegółowe wyniki per pytanie są w katalogu [`eval/results/E2`](eval/results/E2/).
+
+### Co dalej
+
+- model wybiera narzędzia, np. przeszukiwanie Internetu np. Reddita czy stron specjalistycznych (z pytaniami od graczy do graczy),
+- contextual headers i sąsiednie chunki w retrievalu,
+- budżet kontekstu i kolejność fragmentów („lost in the middle”),
+- `citation_precision` i opcjonalny LLM-as-judge.
 
 ## Struktura repozytorium
 
@@ -237,7 +305,7 @@ src/rag/   jeden moduł = jeden krok pipeline'u (rpg.py – parser i chunking po
 data/      sample/ – przykładowe pliki RPG (MD/TXT) · raw/ – 4 podręczniki PDF + manifest.json
 eval/      golden_rpg.jsonl i golden_sample.jsonl · results/ – wyniki i comparison.md
 tests/     testy jednostkowe bez sieci i bez PDF-ów (make test)
-scripts/   pomocnicze skrypty (pobieranie modeli)
+scripts/   pomocnicze skrypty (dashboard, porównanie wyników, pobieranie modeli)
 ```
 
 ## Troubleshooting
