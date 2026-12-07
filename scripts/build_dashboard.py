@@ -27,17 +27,106 @@ from datetime import datetime
 from pathlib import Path
 
 DEFAULT_RUNS: list[tuple[str, list[str]]] = [
-    ("baza", ["*_section_dense.json", "*_dense.json"]),
-    ("hybrid", ["*_section_hybrid.json", "*_hybrid.json"]),
-    ("rerank", ["*_section_rerank.json", "*_rerank.json"]),
-    ("filtr systemu", ["*_section_system_filter.json", "*_system_filter.json"]),
-    ("rewrite", ["*_section_rewrite.json", "*_rewrite.json"]),
-    ("rewrite+filtr", ["*_section_rewrite+system_filter.json", "*_rewrite+system_filter.json"]),
+    ("baza", ["*_section_dense.json", "*_dense.json", "*_dense_*.json"]),
+    ("hybrid", ["*_section_hybrid.json", "*_hybrid.json", "*_hybrid_*.json"]),
+    ("rerank", ["*_section_rerank.json", "*_rerank.json", "*_rerank_*.json"]),
+    (
+        "filtr systemu",
+        [
+            "*_section_system_filter.json",
+            "*_system_filter.json",
+            "*_system_filter_*.json",
+        ],
+    ),
+    ("rewrite", ["*_section_rewrite.json", "*_rewrite.json", "*_rewrite_*.json"]),
+    (
+        "hybrid+rerank",
+        [
+            "*_section_hybrid+rerank.json",
+            "*_hybrid+rerank.json",
+            "*_hybrid+rerank_*.json",
+        ],
+    ),
+    (
+        "filtr+hybrid",
+        [
+            "*_section_hybrid+system_filter.json",
+            "*_hybrid+system_filter.json",
+            "*_hybrid+system_filter_*.json",
+        ],
+    ),
+    (
+        "rewrite+hybrid (m1)",
+        ["*_rewrite+hybrid_hybrid-rewrite-mode-1*.json"],
+    ),
+    (
+        "rewrite+hybrid (m2)",
+        ["*_rewrite+hybrid_hybrid-rewrite-mode-2*.json"],
+    ),
     (
         "filtr+rerank",
-        ["*_section_system_filter+rerank.json", "*_system_filter+rerank.json"],
+        [
+            "*_section_system_filter+rerank.json",
+            "*_system_filter+rerank.json",
+            "*_system_filter+rerank_*.json",
+        ],
     ),
-    ("filtr+hybrid", ["*_section_hybrid+system_filter.json", "*_hybrid+system_filter.json"]),
+    (
+        "rewrite+rerank",
+        [
+            "*_section_rewrite+rerank.json",
+            "*_rewrite+rerank.json",
+            "*_rewrite+rerank_*.json",
+        ],
+    ),
+    (
+        "rewrite+filtr",
+        [
+            "*_section_rewrite+system_filter.json",
+            "*_rewrite+system_filter.json",
+            "*_rewrite+system_filter_*.json",
+        ],
+    ),
+    (
+        "filtr+hybrid+rerank",
+        [
+            "*_section_hybrid+system_filter+rerank.json",
+            "*_hybrid+system_filter+rerank.json",
+            "*_hybrid+system_filter+rerank_*.json",
+        ],
+    ),
+    (
+        "rewrite+hybrid+rerank (m1)",
+        ["*_rewrite+hybrid+rerank_hybrid-rewrite-mode-1*.json"],
+    ),
+    (
+        "rewrite+hybrid+rerank (m2)",
+        ["*_rewrite+hybrid+rerank_hybrid-rewrite-mode-2*.json"],
+    ),
+    (
+        "rewrite+filtr+hybrid (m1)",
+        ["*_rewrite+hybrid+system_filter_hybrid-rewrite-mode-1*.json"],
+    ),
+    (
+        "rewrite+filtr+hybrid (m2)",
+        ["*_rewrite+hybrid+system_filter_hybrid-rewrite-mode-2*.json"],
+    ),
+    (
+        "rewrite+filtr+rerank",
+        [
+            "*_section_rewrite+system_filter+rerank.json",
+            "*_rewrite+system_filter+rerank.json",
+            "*_rewrite+system_filter+rerank_*.json",
+        ],
+    ),
+    (
+        "wszystko (m1)",
+        ["*_rewrite+hybrid+system_filter+rerank_hybrid-rewrite-mode-1*.json"],
+    ),
+    (
+        "wszystko (m2)",
+        ["*_rewrite+hybrid+system_filter+rerank_hybrid-rewrite-mode-2*.json"],
+    ),
 ]
 DEFAULT_GEN: list[tuple[str, list[str]]] = [
     ("baza", ["*_section_dense_*.json", "*_dense_*.json"]),
@@ -202,8 +291,8 @@ def main() -> None:
             if any(q["cat"] == c for q in questions)
         ],
         "tags": sorted({tag for q in questions for tag in q["tags"]}),
-        "runs": [{"label": label, **load_run(path)} for label, path in runs],
-        "gens": [{"label": label, **load_run(path)} for label, path in gens],
+        "runs": [{**load_run(path), "label": label} for label, path in runs],
+        "gens": [{**load_run(path), "label": label} for label, path in gens],
     }
     payload = json.dumps(data, ensure_ascii=False).replace("</", "<\\/")
     out = Path(args.out)
