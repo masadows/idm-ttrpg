@@ -56,6 +56,15 @@ Najważniejsze przebiegi źródłowe:
 `R@k` to recall oczekiwanego źródła w pierwszych `k` wynikach; `MRR` premiuje wysoką pozycję
 pierwszego trafnego wyniku; `foreign@5` to odsetek chunków spoza oczekiwanych źródeł w top-5.
 
+## Tryby hybrid + rewrite
+
+Rewrite przekształca polskie pytanie w zapytanie po angielsku, używając terminów spotykanych
+w podręcznikach. Dzięki temu retrieval może dopasować polskie sformułowanie do angielskiego tekstu.
+Wyniki są wyszukiwane zarówno dla oryginalnego pytania, jak i dla wersji przepisanej.
+
+- **Tryb 1**: oryginalne i przepisane zapytanie są wyszukiwane metodą hybrid, a ich wyniki łączy RRF.
+- **Tryb 2**: oryginalne zapytanie używa dense search, a przepisane — hybrid search; wyniki również łączy RRF.
+
 ## Wybrane połączenia technik
 
 | Wariant | R@1 | R@3 | R@5 | MRR | foreign@5 | retrieval [s/pyt.] |
