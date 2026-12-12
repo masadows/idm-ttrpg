@@ -14,7 +14,7 @@ from rich.markdown import Markdown
 from rich.markup import escape
 from rich.table import Table
 
-from rag.config import CHUNKING_STRATEGIES, Settings, get_settings
+from rag.config import CHUNKING_STRATEGIES, RPG_SITES, Settings, get_settings
 
 console = Console()
 
@@ -52,8 +52,10 @@ def settings_from_args(args: argparse.Namespace) -> Settings:
         for name, value in vars(args).items()
         if name.startswith("retrieval_") and value is not None
     }
-    if args.hybrid_rewrite_mode is not None:
+    if getattr(args, "hybrid_rewrite_mode", None) is not None:
         overrides["hybrid_rewrite_mode"] = args.hybrid_rewrite_mode
+    if getattr(args, "web", None) is not None:
+        overrides["web_search_enabled"] = args.web
     return replace(get_settings(), **overrides)
 
 
@@ -139,19 +141,41 @@ def cmd_agent(args: argparse.Namespace) -> None:
 
     def show(step: AgentStep) -> None:
         if step.kind == "tool_call":
-            console.print(f"[cyan]🔧 {step.arguments}[/]")
-            console.print(f"[dim]{step.content[:300]}…[/]")
+            console.print(f"[cyan]🔧 {escape(str(step.arguments))}[/]")
+            console.print(f"[dim]{escape(step.content[:300])}…[/]")
         else:
             console.print(Markdown(step.content))
 
     settings = settings_from_args(args)
-    console.print(f"[dim]retrieval {describe_retrieval(settings)}[/]")
+    internet = "włączony" if settings.web_search_enabled else "wyłączony"
+    console.print(f"[dim]retrieval {describe_retrieval(settings)} · internet: {internet}[/]")
     if args.question:
         run_agent(args.question, settings, on_step=show)
         return
     console.print("Tryb interaktywny agenta (pusta linia kończy).")
     while question := console.input("[bold]> [/]").strip():
         run_agent(question, settings, on_step=show)
+
+
+def cmd_web(args: argparse.Namespace) -> None:
+    """Ręczny test narzędzi internetowych (bez LLM i bez Qdranta)."""
+    from rag.web import format_results, read_web_page, search_web
+
+    settings = settings_from_args(args)
+    if not settings.web_search_enabled:
+        raise RuntimeError(
+            "Internet jest wyłączony (WEB_SEARCH_ENABLED=false). "
+            "Ustaw WEB_SEARCH_ENABLED=true w .env albo użyj `rag agent --web`."
+        )
+    if args.read:
+        page = read_web_page(args.read, settings)
+        console.print(f"[bold]{escape(page.title)}[/]\n[dim]{escape(page.url)}[/]\n")
+        console.print(escape(page.text))
+        return
+    if not args.query:
+        raise ValueError('Podaj zapytanie: uv run rag web "fireball 5e" albo `--read URL`')
+    results = search_web(args.query, settings, site=args.site, k=args.k)
+    console.print(escape(format_results(results)))
 
 
 # Krótkie nagłówki, żeby tabela mieściła się w wąskim terminalu (legenda pod tabelą).
@@ -499,10 +523,27 @@ def build_parser() -> argparse.ArgumentParser:
     )
     p.set_defaults(func=cmd_review)
 
-    p = sub.add_parser("agent", help="agent z narzędziem search_docs")
+    p = sub.add_parser("agent", help="agent z narzędziami search_docs, search_web, read_web_page")
     p.add_argument("question", nargs="?")
+    p.add_argument(
+        "--web",
+        action=argparse.BooleanOptionalAction,
+        default=None,
+        help="włącz/wyłącz internet w agencie (nadpisuje WEB_SEARCH_ENABLED z .env)",
+    )
     add_retrieval_flags(p)
     p.set_defaults(func=cmd_agent)
+
+    p = sub.add_parser("web", help="test wyszukiwania w internecie i czytania stron (bez LLM)")
+    p.add_argument("query", nargs="?", help='czego szukać, np. "fireball 5e range"')
+    p.add_argument(
+        "--site",
+        choices=tuple(RPG_SITES),
+        help="zawęź wyniki do strony RPG (np. reddit, stackexchange, enworld)",
+    )
+    p.add_argument("-k", type=int, help="liczba wyników (1-10; domyślnie WEB_SEARCH_MAX_RESULTS)")
+    p.add_argument("--read", metavar="URL", help="pobierz i wypisz tekst strony zamiast szukać")
+    p.set_defaults(func=cmd_web)
 
     p = sub.add_parser("eval", help="ewaluacja na złotym zbiorze")
     p.add_argument("--golden", default="eval/golden_rpg.jsonl")

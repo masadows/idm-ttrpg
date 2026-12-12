@@ -6,15 +6,29 @@ from rag.config import load_settings, parse_filters
 def test_defaults(monkeypatch):
     for var in ("LLM_MODEL", "EMBED_BASE_URL", "LLM_BASE_URL", "STRUCTURED_OUTPUT"):
         monkeypatch.delenv(var, raising=False)
+    monkeypatch.delenv("WEB_SEARCH_ENABLED", raising=False)
     s = load_settings(env_file=None)
     assert s.llm_model == "qwen3.5:4b"
     assert s.embed_base_url == s.llm_base_url  # embeddingi domyślnie z tego samego serwera
+    assert s.web_search_enabled is True
+    assert s.web_search_max_results == 5
     assert s.is_local_ollama
 
 
 def test_invalid_structured_mode(monkeypatch):
     monkeypatch.setenv("STRUCTURED_OUTPUT", "magic")
     with pytest.raises(ValueError, match="STRUCTURED_OUTPUT"):
+        load_settings(env_file=None)
+
+
+def test_invalid_web_settings(monkeypatch):
+    monkeypatch.setenv("WEB_SEARCH_MAX_RESULTS", "0")
+    with pytest.raises(ValueError, match="WEB_SEARCH_MAX_RESULTS"):
+        load_settings(env_file=None)
+
+    monkeypatch.setenv("WEB_SEARCH_MAX_RESULTS", "5")
+    monkeypatch.setenv("WEB_PAGE_MAX_CHARS", "100")
+    with pytest.raises(ValueError, match="WEB_PAGE_MAX_CHARS"):
         load_settings(env_file=None)
 
 
