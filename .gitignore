@@ -14,6 +14,7 @@ eval/results/*
 !eval/results/evaluation.md
 !eval/results/E1
 !eval/results/E2
+!eval/results/E3
 .DS_Store
 # Notatki prowadzącego (nie dla studentów)
 instructor/
