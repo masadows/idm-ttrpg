@@ -1,7 +1,7 @@
 # Cienkie wrappery na `uv run rag ...` – na Windowsie bez make wpisz komendę z prawej strony.
 # Dodatkowe argumenty: make ingest ARGS="--chunking fixed --recreate"
 
-.PHONY: help setup pull pull_w up down check ingest ingest-rpg ask agent eval eval-rpg eval-rpg-retrieval test lint reset-cache pull-reranker dashboard
+.PHONY: help setup pull pull_w up down check ingest ingest-rpg ask agent web eval eval-rpg eval-rpg-retrieval test lint reset-cache pull-reranker dashboard
 
 DATA ?=
 Q ?=
@@ -49,8 +49,11 @@ ask: ## pytanie RAG: make ask Q="..."
 	@test -n "$(Q)" || (echo 'Użycie: make ask Q="Twoje pytanie"' && exit 1)
 	uv run rag ask "$(Q)" $(ARGS)
 
-agent: ## agent z tool callingiem (interaktywnie albo Q="...")
+agent: ## agent z tool callingiem (interaktywnie albo Q="..."; ARGS=--no-web dla trybu offline)
 	uv run rag agent $(if $(Q),"$(Q)",) $(ARGS)
+
+web: ## test internetu bez LLM: make web Q="..." ARGS="--site reddit" np. make web Q="fireball 5e" ARGS="--site reddit"
+	uv run rag web "$(Q)" $(ARGS)
 
 eval: ## recall@k i MRR na złotym zbiorze (ARGS=--generate ocenia też odpowiedzi)
 	uv run rag eval $(ARGS)

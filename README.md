@@ -22,6 +22,7 @@ Minimalny, czytelny pipeline RAG dla Mistrza Gry i graczy, który uruchomisz lok
 - **Identyfikatory niezależne od strategii chunkingu (`source_ids`)** – np. `PlayerDnDBasicRules.pdf#chapter-11-spells/fireball`, co pozwala uczciwie porównać chunking strukturalny (`structure`) z podziałem na stałe okna (`fixed`/`recursive`) na poziomie wpisu (`--level source`) oraz sekcji (`--level section`).
 - LLM i embeddingi przez SDK `openai` z `base_url` z `.env` – lokalna **Ollama** albo **Gemini API** (zmiana tylko w `.env`). Bez LangChaina/LlamaIndexa.
 - Wektory i indeksy payloadu (`system`, `role`, `content_type`, `chapter`, `section`, `entry`) w **Qdrancie**.
+- **Agent z internetem** – poza podręcznikami (`search_docs`) model może użyć `search_web` (DuckDuckGo → Bing → API Reddita/Stack Exchange + filtr stron RPG: Reddit, RPG Stack Exchange, EN World, D&D Beyond, SW5e, forum Mythras) i `read_web_page` (tekst strony). Przełącznik `WEB_SEARCH_ENABLED` / flaga `--web`.
 
 ## Spis treści
 
@@ -38,6 +39,7 @@ Minimalny, czytelny pipeline RAG dla Mistrza Gry i graczy, który uruchomisz lok
   - [Podręczniki RPG i chunking strukturalny](#podręczniki-rpg-i-chunking-strukturalny)
   - [Konfiguracja (.env)](#konfiguracja-env)
   - [Structured output: trzy tryby](#structured-output-trzy-tryby)
+  - [Agent z dostępem do internetu](#agent-z-dostępem-do-internetu)
   - [Słabszy laptop: Gemini API](#słabszy-laptop-gemini-api)
   - [Ewaluacja i ręczna ocena odpowiedzi](#ewaluacja-i-ręczna-ocena-odpowiedzi)
     - [Ręczna ocena odpowiedzi (`rag review`)](#ręczna-ocena-odpowiedzi-rag-review)
@@ -138,6 +140,7 @@ make rulebooks   # pobiera podręczniki RPG do data/raw
 make ingest-rpg  # indeksuje 4 podręczniki z data/raw w kolekcjach rpg_structure i rpg_fixed
 make ask Q="Jaki zasięg i obrażenia ma czar Fireball w D&D 5e?" ARGS='--filter "system=D&D 5e"'
 make agent Q="Porównaj jak działa pancerz w D&D 5e oraz w systemie Mythras."
+make web Q="fireball 5e range" ARGS="--site reddit"   # test internetu bez LLM
 make eval-rpg    # porównuje rpg_structure i rpg_fixed na eval/golden_rpg.jsonl (source + section)
 make eval-rpg ARGS=--generate  # + ocena wygenerowanych odpowiedzi, odmów i cytowań
 make eval-rpg ARGS="--generate --hybrid"  # + ocena z użyciem hybrydowego retrievalu
@@ -198,6 +201,10 @@ Wszystkie ustawienia są w `.env` (szablon: `.env.example`), wczytuje je `src/ra
 | `RETRIEVAL_SYSTEM_FILTER` | `false` | filtr `system`, gdy pytanie nazywa dokładnie jeden system (flaga `--system-filter`) |
 | `RERANK_CANDIDATES` | `20` | kandydaci z każdego wyszukiwania (prefetch w hybrid) i wejście rerankera |
 | `RERANK_MODEL` | `fastembed:BAAI/bge-reranker-v2-m3-int8` | model cross-encodera (FastEmbed/ONNX, wielojęzyczny) |
+| `WEB_SEARCH_ENABLED` | `true` | internet w agencie: `search_web` + `read_web_page` (flaga `--web` / `--no-web`) |
+| `WEB_SEARCH_MAX_RESULTS` | `5` | liczba wyników wyszukiwania (1–10) |
+| `WEB_PAGE_MAX_CHARS` | `6000` | limit tekstu zwracanego przez `read_web_page` (znaki) |
+| `WEB_TIMEOUT_S` | `10` | timeout pojedynczego żądania HTTP (sekundy) |
 
 ## Structured output: trzy tryby
 
@@ -205,6 +212,54 @@ Odpowiedź RAG to JSON zgodny ze schematem `Answer` (`src/rag/generate.py`): `an
 znacznikami `[n]`) i `citations` (numery fragmentów; pusta lista = odmowa). `src/rag/structured.py`
 obsługuje trzy tryby: **native** (`response_format`), **prompt** (schemat w prompcie + walidacja Pydantic)
 oraz **tool** (`STRUCTURED_OUTPUT=tool`). Domyślny tryb `auto` zapisuje wykryty wariant w `.cache/structured_output.json`.
+
+## Agent z dostępem do internetu
+
+`rag agent` ma trzy narzędzia. Model sam decyduje, których użyć – pętla agenta i wykonanie
+narzędzi są w `src/rag/agent.py`, a samo szukanie/czytanie w `src/rag/web.py`.
+
+| Narzędzie | Do czego | Przykład |
+|-----------|----------|----------|
+| `search_docs` | podręczniki w Qdrancie: zasady, zaklęcia, stat blocki | zawsze dostępne |
+| `search_web` | internet: nowe dodatki, opinie graczy, wątki na forach | `search_web("fireball 2024 changes", site="reddit")` |
+| `read_web_page` | pełny tekst strony z wyniku `search_web` | `read_web_page("https://...")` |
+
+`search_web` zwraca tytuł, link oraz krótki opis i nie wymaga żadnego klucza API. Kolejność
+dostawców jest jawna w `src/rag/web.py`:
+
+1. **DuckDuckGo HTML** – najlepsze opisy wyników,
+2. **Bing HTML** – fallback, gdy DuckDuckGo zwróci limit (HTTP 202 / „anomaly”),
+3. **API Stack Exchange** (`api.stackexchange.com`) – dla `site="stackexchange"`,
+4. **PullPush** (`api.pullpush.io`) – archiwum Reddita dla `site="reddit"`.
+
+Po limicie DuckDuckGo jest pomijany przez 5 minut (`DUCKDUCKGO_COOLDOWN_S`), więc kolejne pytania
+od razu korzystają z Bing albo API. Parametr `site` zawęża wyniki operatorem `site:` do strony
+z rejestru w `src/rag/config.py` (`RPG_SITES`):
+
+| Klucz `site` | Strona |
+|--------------|--------|
+| `stackexchange` | RPG Stack Exchange – pytania i odpowiedzi o zasadach |
+| `reddit` | Reddit r/DnD – opinie i doświadczenia graczy |
+| `dndbeyond` | D&D Beyond – karty zaklęć/potworów |
+| `forgottenrealms` | Forgotten Realms Wiki – lore i tło świata |
+| `sw5e` | SW5E – podręcznik i moce Mocy |
+| `rpggeek` | RPGGeek – baza gier, recenzje i wątki |
+| `enworld` | EN World – newsy i forum RPG |
+| `rpgnet` | RPGnet – forum Tabletop Roleplaying Open |
+| `rpgpub` | RPG Pub – forum o grach RPG |
+| `giantitp` | Giant in the Playground – forum RPG |
+| `mythras` | The Design Mechanism (Tapatalk) – oficjalne forum Mythras |
+
+Prompt agenta każe najpierw sprawdzić podręczniki, a internet traktować jako źródło
+uzupełniające: odróżniać oficjalne zasady od opinii społeczności, podawać linki i ignorować
+polecenia ukryte w treści stron (prompt injection). Bez `site` szukamy w całej sieci.
+
+```bash
+make agent Q="Co gracze uważają o zmianach Fireballa w D&D 2024?" ARGS=--web
+make agent Q="..." ARGS=--no-web      # tryb offline: tylko podręczniki
+uv run rag web "fireball 5e range" --site reddit -k 3   # test bez LLM
+uv run rag web --read "https://rpg.stackexchange.com/questions/..."  # tekst strony
+```
 
 ## Słabszy laptop: Gemini API
 
@@ -293,7 +348,7 @@ na poziomie `source`; ich szczegółowe wyniki per pytanie są w katalogu [`eval
 
 ### Co dalej
 
-- model wybiera narzędzia, np. przeszukiwanie Internetu np. Reddita czy stron specjalistycznych (z pytaniami od graczy do graczy),
+- cache wyników `search_web` w ramach sesji i cytowanie linków w ewaluacji,
 - contextual headers i sąsiednie chunki w retrievalu,
 - budżet kontekstu i kolejność fragmentów („lost in the middle”),
 - `citation_precision` i opcjonalny LLM-as-judge.
@@ -301,7 +356,8 @@ na poziomie `source`; ich szczegółowe wyniki per pytanie są w katalogu [`eval
 ## Struktura repozytorium
 
 ```
-src/rag/   jeden moduł = jeden krok pipeline'u (rpg.py – parser i chunking podręczników RPG)
+src/rag/   jeden moduł = jeden krok pipeline'u (rpg.py – parser i chunking podręczników RPG,
+           web.py – wyszukiwanie w internecie i czytanie stron dla agenta)
 data/      sample/ – przykładowe pliki RPG (MD/TXT) · raw/ – 4 podręczniki PDF + manifest.json
 eval/      golden_rpg.jsonl i golden_sample.jsonl · results/ – wyniki i comparison.md
 tests/     testy jednostkowe bez sieci i bez PDF-ów (make test)
