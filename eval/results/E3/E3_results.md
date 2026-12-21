@@ -1,4 +1,4 @@
-# Przykłady pokazujące działanie wyszukiwania w sieci
+# E3 — Przykłady demonstujące działanie agenta z narzędziem wyszukiwania w sieci
 
 ## Pytanie bez odpowiedzi w korpusie
 Wywołanie narzędzia websearch pozwala systemowi odpowiedzieć na pytanie, które nie ma odpowiedzi w korpusie dokumentów.
@@ -131,3 +131,121 @@ Błąd czytania strony: strona zwróciła HTTP 403. Wiele forów blokuje automat
 
 Agent nie znalazł bezpośredniej odpowiedzi w wynikach. Znalazł wątek o devotional pool, ale opis nie rozstrzygał, co dzieje się z punktem po fumble ani czy gracze spierają się o tę zasadę. Próba pobrania pełnej strony nie powiodła się (HTTP 403), więc końcowa odpowiedź uczciwie zaznaczyła brak potwierdzenia.
 ```
+
+
+## Pytanie z odpowiedzią w korpusie dla którego wyniki retrieval nie są wystarczające
+Na poniżsym przykładzie widać, że nawet jeśli odpowiedź na pytanie znajduje się w korpusie, to system może jej nie znaleźć i wtedy musi skorzystać z wyszukiwania w sieci.
+W tym przypadku system nie znalazł w korpusie informacji dla systemu SW5e, a jedynie dla D&D 5e.
+Wyszukanie w sieci pozwoliło znaleźć odpowiedź dla SW5e, a w konsekwencji udzielić kompleksowej odpowiedzi na zadane przez użytkownika pytanie.
+### Wyłączony dostęp do internetu
+```
+> make agent Q="Jak mechanika rzutu na odporność Death Saving Throw w SW5e różni się od D&D 5e?" ARGS=--no-web
+uv run rag agent "Jak mechanika rzutu na odpornoťŠ Death Saving Throw w SW5e rˇ┐ni siŕ od D&D 5e?" --no-web
+retrieval dense (bazowy, bez dodatkowych technik) · internet: wyłączony
+🔧 {'name': 'search_docs', 'query': 'Death Saving Throw mechanics D&D 5e', 'k': 4}
+Źródło: D&D 5e – Player's Basic Rules › Chapter 9: Combat, s. 76
+D&D 5e – Player's Basic Rules › Chapter 9: Combat
+fall unconscious, as explained in the following sections.
+Instant Death
+Massive damage can kill you instantly. When damage
+reduces you to 0 hit points and there is damage
+remaining, you…
+🔧 {'name': 'search_docs', 'query': 'Death Saving Throw mechanics SW5e', 'k': 4}
+Źródło: D&D 5e – Player's Basic Rules › Chapter 9: Combat, s. 76
+D&D 5e – Player's Basic Rules › Chapter 9: Combat
+fall unconscious, as explained in the following sections.
+Instant Death
+Massive damage can kill you instantly. When damage
+reduces you to 0 hit points and there is damage
+remaining, you…
+Na podstawie dostępnych wyników wyszukiwania, nie mogę podać szczegółów dotyczących mechaniki rzutu na odporność (Death Saving Throw) w systemie Star Wars 5e, ponieważ podręczniki dla tego systemu nie zawierają tej sekcji.
+
+Wyniki wyszukiwania pokazują wyraźne różnice między zasadami obu systemów:
+
+ • W D&D 5e rzut na odporność (Death Saving Throw) jest specjalną mechaniką, która występuje, gdy postać ma 0 punktów życia. Polega na rzucie kością o 20 stronach (d20), gdzie wynik 10 lub wyższy oznacza sukces, a wynik niższy – porażkę. Nie uwzględnia ona modyfikatorów
+   statystyk ani bonusu kompetencji.
+ • W Star Wars 5e rzuty na odporność (saving throws) są standardową mechaniką używaną do oporu przed zagrożeniami (np. trucizny, pułapki). Są one związane z konkretnymi statystykami (np. Zręczność), wymagają dodania modyfikatora oraz bonusu kompetencji i mają określony
+   próg trudności (DC) zależny od źródła zagrożenia.
+
+Warto zauważyć, że w dostępnych fragmentach podręcznika Star Wars 5e nie ma informacji o rzucie na odporność przy spadku do 0 punktów życia; mechanika ta jest unikalna dla D&D 5e.
+```
+### Włączony dostęp do internetu
+```
+> make agent Q="Jak mechanika rzutu na odporność Death Saving Throw w SW5e różni się od D&D 5e?"
+uv run rag agent "Jak mechanika rzutu na odpornoťŠ Death Saving Throw w SW5e rˇ┐ni siŕ od D&D 5e?"
+retrieval dense (bazowy, bez dodatkowych technik) · internet: włączony
+🔧 {'name': 'search_docs', 'query': 'Death Saving Throw SW5e mechanicznie', 'k': 4}
+Źródło: Star Wars 5e – Player's Handbook › Chapter 7: Using Ability Scores › Saving Throws, s. 216
+Star Wars 5e – Player's Handbook › Chapter 7: Using Ability Scores › Saving Throws
+A saving throw-also called a save-represents an
+attempt to resist a power, a trap, a poison, a disease,
+or a similar t…
+🔧 {'name': 'search_web', 'query': 'Death Saving Throw mechanics difference D&D 5e vs SW5e', 'site': 'sw5e', 'k': 3}
+[1] Saving Throw Checks | SW5E
+    https://www.sw5e.com/rules/variantRules/Saving%20Throw%20Checks
+    Instead of the GM rolling saving throws for the monsters, players make saving throw checks by rolling a d20 and adding their saving throw check modifier. If the roll meets or exceeds the defense sa…
+🔧 {'name': 'search_docs', 'query': 'Death Saving Throw SW5e 0 hit points mechanic', 'k': 4}
+Źródło: D&D 5e – Player's Basic Rules › Chapter 9: Combat, s. 76
+D&D 5e – Player's Basic Rules › Chapter 9: Combat
+fall unconscious, as explained in the following sections.
+Instant Death
+Massive damage can kill you instantly. When damage
+reduces you to 0 hit points and there is damage
+remaining, you…
+🔧 {'name': 'search_web', 'query': 'Death Saving Throw rules Star Wars 5e', 'site': 'sw5e', 'k': 3}
+[1] wounds | SW5E
+    https://www.sw5e.com/rules/variantRules/Wounds
+    sw5e.com is under new management! Click here to read more about Delta Squad.
+
+[2] Saving Throw Checks | SW5E
+    https://www.sw5e.com/rules/variantRules/Saving%20Throw%20Checks
+    Saving Throw Checks Also published in the Unea…
+Mechanika rzutu na śmierć (Death Saving Throw) w Star Wars 5e (SW5e) jest bardzo podobna do tej z D&D 5e, ale posiada kilka kluczowych różnic wynikających z innej interpretacji zasad i kontekstu świata.
+
+Oto szczegółowe porównanie:
+
+Podobieństwa
+
+ • Kiedy się rzuca: Gdy postać zaczyna swój tur z 0 punktów życia (HP).
+ • Cel: Określenie, czy zbliżasz się do śmierci, czy trzymasz się życia.
+ • Rzuty: Rzuca się d20.
+ • Punkt sukcesu: Sukces to rzut 10 lub więcej (tzw. "naturalny 10+").
+ • Brak modifikatora: Rzut nie jest powiązany z żadnym statusem (jak w D&D, gdzie są to zazwyczaj modyfikatory siły, inteligencji itp.).
+
+Różnice i specyfika SW5e
+
+1. Konsekwencje rzutu (Sukces vs Porażka) W D&D 5e pojedynczy sukces lub porażka nie ma bezpośredniego efektu. W SW5e mechanika jest nieco bardziej dynamiczna:
+
+ • Trzy sukcesy: Po trzech sukcesach postać staje się stabilna (nie umiera od kolejnej porażki).
+ • Trzy porażki: Po trzech porażkach postać umiera.
+ • Rzuty nie muszą być ciągłe: Sukcesy i porażki sumują się, niezależnie od tego, czy są one kolejne.
+
+2. Rzuty naturalne 1 i 20 (Kluczowa różnica) To najważniejsza mechaniczna różnica:
+
+ • Naturalny 1 (Rzut 1): W SW5e jest traktowany jako dwa porażki.
+ • Naturalny 20 (Rzut 20): Jest to rzadkie zdarzenie, które pozwala na odzyskanie 1 punktu życia (co może uratować postać przed śmiercią).
+
+3. Rany i obrażenia przy 0 HP W SW5e mechanika rzuca się w przypadku obrażeń poniżej 0 HP jest bardziej surowa:
+
+ • Dowolne obrażenia: Jeśli postara się podjąć atak (np. zapalić się), musi złożyć rzut na śmierć. Porażka oznacza, że nie przetrwa.
+ • Krytyczne trafienia: Krytyczne trafienie powoduje dwa porażki zamiast jednej.
+ • Natychmiastowa śmierć: Jeśli obrażenia równają się lub przekraczają maksymalne punkty życia, następuje natychmiastowa śmierć (bez konieczności składania rzutu).
+
+Podsumowanie różnic w tabeli
+
+
+ Cecha                D&D 5e                                         Star Wars 5e (SW5e)
+ ────────────────────────────────────────────────────────────────────────────────────────────────────────
+ Rzuty                d20, sukces przy 10+                           d20, sukces przy 10+
+ 3 Sukcesy            Stabilizacja (nie umiera od kolejnej porażki)  Stabilizacja
+ 3 Porażki            Umieranie                                      Umieranie
+ Naturalny 1          Jedna porażka                                  Dwie porażki
+ Naturalny 20         Odzyskanie 1 HP                                Odzyskanie 1 HP
+ Obrażenia przy 0 HP  Porażka rzutu na śmierć                        Porażka rzutu (lub dwie przy krycie)
+
+
+Źródła
+
+ • Star Wars 5e – Player's Handbook › Chapter 9: Combat › Dropping to 0 Hit Points, s. 230 (mechanika stabilizacji i śmierci).
+ • Star Wars 5e – Player's Handbook › Chapter 7: Using Ability Scores › Saving Throws, s. 216 (ogólne zasady rzutów w SW5e).
+ ```

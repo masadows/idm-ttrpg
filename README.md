@@ -346,12 +346,10 @@ Wyniki porównania pojedynczych technik i ich połączeń, wraz z wnioskami, zna
 [`eval/results/E2/E2_results.md`](eval/results/E2/E2_results.md). Raport E2 dotyczy przebiegów
 na poziomie `source`; ich szczegółowe wyniki per pytanie są w katalogu [`eval/results/E2`](eval/results/E2/).
 
-### Co dalej
+## Przykłady działania agenta z narzędziem wyszukiwania w internecie
 
-- cache wyników `search_web` w ramach sesji i cytowanie linków w ewaluacji,
-- contextual headers i sąsiednie chunki w retrievalu,
-- budżet kontekstu i kolejność fragmentów („lost in the middle”),
-- `citation_precision` i opcjonalny LLM-as-judge.
+Przykłady demonstrujące działanie systemu w trybie agentowym z narzędziem wyszukiwania w internecie znajdują się w
+[`eval/results/E3/E3_results.md`](eval/results/E3/E3_results.md).
 
 ## Struktura repozytorium
 
