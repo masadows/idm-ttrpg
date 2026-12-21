@@ -47,7 +47,7 @@ Minimalny, czytelny pipeline RAG dla Mistrza Gry i graczy, który uruchomisz lok
   - [Podsumowanie pomiaru bazowego E1](#podsumowanie-pomiaru-bazowego-e1)
   - [Techniki retrievalu](#techniki-retrievalu)
   - [Podsumowanie eksperymentów retrievalu E2](#podsumowanie-eksperymentów-retrievalu-e2)
-  - [Przykłady działania agenta z narzędziem wyszukiwania w internecie](#przykłady-działania-agenta-z-narzędziem-wyszukiwania-w-internecie)
+  - [Przykłady działania agenta z narzędziem wyszukiwania w Internecie - E3](#przykłady-działania-agenta-z-narzędziem-wyszukiwania-w-internecie-E3)
   - [Struktura repozytorium](#struktura-repozytorium)
   - [Troubleshooting](#troubleshooting)
 
@@ -346,7 +346,7 @@ Wyniki porównania pojedynczych technik i ich połączeń, wraz z wnioskami, zna
 [`eval/results/E2/E2_results.md`](eval/results/E2/E2_results.md). Raport E2 dotyczy przebiegów
 na poziomie `source`; ich szczegółowe wyniki per pytanie są w katalogu [`eval/results/E2`](eval/results/E2/).
 
-## Przykłady działania agenta z narzędziem wyszukiwania w internecie
+## Przykłady działania agenta z narzędziem wyszukiwania w Internecie - E3
 
 Przykłady demonstrujące działanie systemu w trybie agentowym z narzędziem wyszukiwania w internecie znajdują się w
 [`eval/results/E3/E3_results.md`](eval/results/E3/E3_results.md).
