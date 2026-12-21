@@ -97,6 +97,7 @@ przerzucić.
 ## Pytanie o interpretacje graczy
 Pytanie o praktykę i możliwe spory dotyczące zasady może skłonić agenta do użycia internetu, nawet gdy podręcznik opisuje podstawową mechanikę.
 ### Wyłączony dostęp do internetu
+Przy wyłączonym dostępie agent przeszukał tylko lokalny podręcznik i znalazł regułę utraty 1 punktu z devotional pool po fumble. Mógł odpowiedzieć na pytanie o oficjalną mechanikę, ale nie sprawdził interpretacji graczy ani dyskusji na forum.
 ```
 > uv run rag agent "W Mythras 2E Theism ma devotional pool. Wyszukaj w internecie, jak gracze interpretują utratę punktu z tego poola po fumble: czy punkt przepada bezpowrotnie, czy można go odzyskać, i czy zasada budzi spory? Podaj linki do dyskusji, najlepiej z forum The Design Mechanism." --no-web
 retrieval dense (bazowy, bez dodatkowych technik) · internet: wyłączony
@@ -107,29 +108,53 @@ the donation, else the Magic Points generated do not transfer to his
 devotional pool.
 It is recommended that the current number of Magic Points in
 the pool cannot exceed the size of the most recent donation. Thus a…
+Na podstawie dostępnych fragmentów podręcznika Mythras 2E (s. 180-181), mechanika utraty punktu z devotional pool po fumble jest jasno określona:                                
 
-Na podstawie dostępnych fragmentów podręcznika Mythras 2E (s. 180–181), mechanika utraty punktu z devotional pool po fumble jest jasno określona:
+▌ „Fumble: the miracle does not occur, and 1 Magic Point is lost from the devotional pool." (Mythras 2E › Theism › Using the Miracle Mechanism, s. 181)                        
 
-„Fumble: the miracle does not occur, and 1 Magic Point is lost from the devotional pool.” (Mythras 2E › Theism › Using the Miracle Mechanism, s. 181)
+Zasada ta jest bezdyskusyjna w oficjalnym tekście: po fumble'ie punkt magiczny (MP) przepada bezpowrotnie z puli pobożnościowej. Nie ma w podręczniku żadnej opcji odzyskania    
+tego punktu natychmiastowo ani automatycznego uzupełnienia puli po takim zdarzeniu.                                                                                              
 
-Agent wyjaśnił, że po fumble traci się 1 punkt Magic Point z devotional pool. Bez dostępu do internetu nie mógł sprawdzić dyskusji graczy ani podać linków do forum.
+W kontekście gry, utrata ta jest celowym elementem ryzyka:                                                                                                                       
+
+ • Krytyczny Sukces: Żadnego kosztu (MP).                                                                                                                                        
+ • Sukces: Płacisz pełny koszt MP z puli.                                                                                                                                        
+ • Pomyłka (Fumble): Nie ma efektu, ale tracisz 1 MP z puli.                                                                                                                     
+
+Mechanika ta służy jako kara za nieudane rytuały – jeśli bóg odrzuca modlitwę w sposób drastyczny (fumble), cena jest wyższa niż przy zwykłej porażce (gdzie koszt wynosi 0). Nie
+ma w źródłach informacji o żadnych oficjalnych zasadach pozwalających na odzyskanie utraconego punktu ani o spórach na ten temat w samej dokumentacji.                           
+
+Ponieważ nie mam dostępu do zewnętrznych forów (takich jak forum The Design Mechanism), nie mogę podać linków do dyskusji graczy na temat interpretacji tej zasady. Jeśli jednak 
+w Twojej grupie pojawiają się spory, oficjalna zasada jest taka: punkt przepada. 
 ```
 ### Włączony dostęp do internetu
+W obu wariantach agent znalazł w podręczniku regułę, że po fumble traci się 1 punkt z devotional pool. Bez internetu odpowiedział na podstawie podręcznika, ale nie mógł sprawdzić opinii graczy. Z włączonym internetem poprawnie wybrał `site: mythras` i przeszukał forum, jednak wyniki nie rozstrzygały pytania, a pobranie pełnego wątku zakończyło się błędem HTTP 403. Włączenie internetu pozwoliło więc spróbować znaleźć dyskusje, ale nie dostarczyło odpowiedzi na ich temat.
 ```
-> uv run rag agent "W Mythras 2E Theism ma devotional pool. Wyszukaj w internecie, jak gracze interpretują utratę punktu z tego poola po fumble: czy punkt przepada bezpowrotnie, czy można go odzyskać, i czy zasada budzi spory? Podaj linki do dyskusji, najlepiej z forum The Design Mechanism."
+>  uv run rag agent "W Mythras 2E Theism ma devotional pool. Wyszukaj w internecie, jak gracze interpretują utratę punktu z tego poola po fumble: czy punkt przepada bezpowrotnie, czy można go odzyskać, i czy zasada budzi spory? Podaj linki do dyskusji, najlepiej z forum The Design Mechanism."
 retrieval dense (bazowy, bez dodatkowych technik) · internet: włączony
 🔧 {'name': 'search_web', 'query': 'Mythras 2E devotional pool fumble point loss interpretation', 'site': 'mythras', 'k': 5}
 [1] List of Theist Spells for Mythras & - Design Mechanism - Tapatalk
     https://www.tapatalk.com/groups/designmechanism/viewtopic.php?t=4089
-    Here is a list of Theist Spells for Mythras. You need to go to appropriate reference tome to see the description and details of the spells...
+    Here is a list of Theist Spells for Mythras. You need to go to appropriate reference tome to see the description and details of the spells so you need to…
 🔧 {'name': 'search_web', 'query': 'Mythras 2E devotional pool fumble point loss regain', 'site': 'mythras', 'k': 5}
 [1] Devotional Pool - Design Mechanism - Tapatalk
     https://www.tapatalk.com/groups/designmechanism/devotional-pool-t499.html
-    Page 260 “Every miracle they call for must be paid for in advance of the request, by sacrifice or donation of Magic Points into something called a devotional pool”...
+    Page 260 "Every miracle they call for must be paid for in advance of the request, by sacrifice or donation of Magic Points into something called a devotional pool" I th…
 🔧 {'name': 'read_web_page', 'url': 'https://www.tapatalk.com/groups/designmechanism/devotional-pool-t499.html'}
-Błąd czytania strony: strona zwróciła HTTP 403. Wiele forów blokuje automatyczne pobieranie (Cloudflare) – użyj opisów z search_web albo otwórz stronę ręcznie.
+Błąd czytania strony: Strona https://www.tapatalk.com/groups/designmechanism/devotional-pool-t499.html zwróciła HTTP 403. Wiele forów blokuje automatyczne pobieranie (Cloudflare) – użyj opisów z 
+search_web albo otwórz stronę ręcznie.…
+Na podstawie dostępnych wyników wyszukiwania, nie udało mi się znaleźć bezpośrednich dyskusji na forum The Design Mechanism dotyczących interpretacji utraty punktu z devotional pool po fumble w Mythras   
+2E.                                                                                                                                                                                                         
 
-Agent nie znalazł bezpośredniej odpowiedzi w wynikach. Znalazł wątek o devotional pool, ale opis nie rozstrzygał, co dzieje się z punktem po fumble ani czy gracze spierają się o tę zasadę. Próba pobrania pełnej strony nie powiodła się (HTTP 403), więc końcowa odpowiedź uczciwie zaznaczyła brak potwierdzenia.
+Wyniki wskazują na istnienie wątku o devotional pool (https://www.tapatalk.com/groups/designmechanism/devotional-pool-t499.html), ale nie zawierają one informacji o konkretnym mechanizmie utraty punktu po
+fumble ani o spórach wokół tej zasady.                                                                                                                                                                      
+
+Aby uzyskać pełną odpowiedź, sugeruję:                                                                                                                                                                      
+
+ 1 Sprawdzenie oficjalnych podręczników Mythras 2E (Theist Reference Tome) w sekcji opisującej devotional pool                                                                                              
+ 2 Bezpośrednie odwiedzenie forum The Design Mechanism pod adresem https://www.tapatalk.com/groups/designmechanism/ i przeszukanie wątków o theistach                                                       
+
+Jeśli masz dostęp do podręczników, mogę pomóc Ci znaleźć informacje w nich zawarte.
 ```
 
 
