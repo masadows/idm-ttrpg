@@ -47,7 +47,7 @@ Minimalny, czytelny pipeline RAG dla Mistrza Gry i graczy, który uruchomisz lok
   - [Podsumowanie pomiaru bazowego E1](#podsumowanie-pomiaru-bazowego-e1)
   - [Techniki retrievalu](#techniki-retrievalu)
   - [Podsumowanie eksperymentów retrievalu E2](#podsumowanie-eksperymentów-retrievalu-e2)
-    - [Co dalej](#co-dalej)
+  - [Przykłady działania agenta z narzędziem wyszukiwania w internecie](#przykłady-działania-agenta-z-narzędziem-wyszukiwania-w-internecie)
   - [Struktura repozytorium](#struktura-repozytorium)
   - [Troubleshooting](#troubleshooting)
 
